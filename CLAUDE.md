@@ -6,8 +6,9 @@ Context for working on this repo. Read this first.
 
 A personal tech reader for one user (Ye). It ingests a small, curated set of engineering blogs and papers as **full text**, offers a clean reading view with highlights, and records reading events from day one. Recommendation and "knowledge state" features come in phase 2 and depend on the data phase 1 collects.
 
-Full spec: PRD v0.2 (Google Doc): https://docs.google.com/document/d/1IA8giC9toZzmyYtZazURENzZakZSEuKemUI3xYI3qlg/edit
+Full spec: `docs/PRD.md` (Chinese; exported from the master Google Doc https://docs.google.com/document/d/1IA8giC9toZzmyYtZazURENzZakZSEuKemUI3xYI3qlg/edit).
 Section 16 of the PRD is the decision record; follow it.
+Current status, open risks and next steps: `docs/HANDOFF.md`.
 
 ## Milestones
 
