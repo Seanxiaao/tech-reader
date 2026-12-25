@@ -1,0 +1,36 @@
+"""Runtime settings, read from environment variables with sensible local defaults."""
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+from pathlib import Path
+
+
+@dataclass(frozen=True)
+class Settings:
+    data_dir: Path
+    user_agent: str
+    request_gap_seconds: float = 2.0     # F-8: at least 2 s between requests to one host
+    request_timeout_seconds: float = 30.0
+    max_retries: int = 3                 # F-8: exponential backoff, at most 3 tries
+    first_run_limit: int = 10            # F-6: a new source only brings in its 10 newest posts
+    max_new_per_run: int = 20            # cap article fetches per source per run
+    default_fetch_interval_min: int = 120  # F-1: every 2 hours unless the source says otherwise
+
+    @property
+    def db_path(self) -> Path:
+        return self.data_dir / "reader.db"
+
+    @property
+    def blob_dir(self) -> Path:
+        return self.data_dir / "blobs"
+
+    @classmethod
+    def from_env(cls) -> "Settings":
+        return cls(
+            data_dir=Path(os.environ.get("READER_DATA_DIR", "./data")).resolve(),
+            user_agent=os.environ.get(
+                "READER_USER_AGENT",
+                "PersonalTechReader/0.1 (single-user RSS reader; contact via GitHub)"),
+            request_gap_seconds=float(os.environ.get("READER_REQUEST_GAP_SECONDS", "2.0")),
+        )

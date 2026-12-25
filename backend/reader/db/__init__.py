@@ -1,0 +1,144 @@
+"""SQLite access: connection, schema bootstrap, and the queries the rest of the app uses."""
+from __future__ import annotations
+
+import json
+import sqlite3
+import uuid
+from datetime import datetime, timezone
+from importlib import resources
+from pathlib import Path
+from typing import Any, Iterable
+
+
+def now_iso() -> str:
+    return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+
+
+def new_id() -> str:
+    return str(uuid.uuid4())
+
+
+def connect(path: Path) -> sqlite3.Connection:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(path, isolation_level=None)   # autocommit; use `with tx(conn)` for transactions
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    init_schema(conn)
+    return conn
+
+
+def init_schema(conn: sqlite3.Connection) -> None:
+    conn.executescript(resources.files("reader.db").joinpath("schema.sql").read_text())
+
+
+class tx:
+    """`with tx(conn):` runs the block in one transaction (rolled back on error)."""
+
+    def __init__(self, conn: sqlite3.Connection) -> None:
+        self.conn = conn
+
+    def __enter__(self) -> sqlite3.Connection:
+        self.conn.execute("BEGIN")
+        return self.conn
+
+    def __exit__(self, exc_type, *_: Any) -> None:
+        self.conn.execute("ROLLBACK" if exc_type else "COMMIT")
+
+
+# ---------- sources ----------
+
+def upsert_source(conn: sqlite3.Connection, *, slug: str, name: str, adapter: str, tier: str,
+                  url: str | None, config: dict, enabled: bool = True,
+                  fetch_interval_min: int = 120) -> str:
+    row = conn.execute("SELECT id FROM sources WHERE slug = ?", (slug,)).fetchone()
+    ts = now_iso()
+    cfg = json.dumps(config, sort_keys=True)
+    if row:
+        conn.execute(
+            """UPDATE sources SET name=?, adapter=?, tier=?, url=?, config_json=?, enabled=?,
+                   fetch_interval_min=?, updated_at=?, deleted_at=NULL WHERE id=?""",
+            (name, adapter, tier, url, cfg, int(enabled), fetch_interval_min, ts, row["id"]))
+        return row["id"]
+    sid = new_id()
+    conn.execute(
+        """INSERT INTO sources (id, slug, name, adapter, tier, url, config_json, enabled,
+               fetch_interval_min, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+        (sid, slug, name, adapter, tier, url, cfg, int(enabled), fetch_interval_min, ts, ts))
+    return sid
+
+
+def list_sources(conn: sqlite3.Connection, *, enabled_only: bool = True) -> list[sqlite3.Row]:
+    q = "SELECT * FROM sources WHERE deleted_at IS NULL"
+    if enabled_only:
+        q += " AND enabled = 1"
+    return conn.execute(q + " ORDER BY slug").fetchall()
+
+
+def source_by_slug(conn: sqlite3.Connection, slug: str) -> sqlite3.Row | None:
+    return conn.execute("SELECT * FROM sources WHERE slug = ? AND deleted_at IS NULL", (slug,)).fetchone()
+
+
+def mark_source_result(conn: sqlite3.Connection, source_id: str, *, ok: bool, error: str | None = None) -> None:
+    ts = now_iso()
+    if ok:
+        conn.execute("""UPDATE sources SET last_fetched_at=?, last_ok_at=?, fail_count=0,
+                        last_error=NULL, updated_at=? WHERE id=?""", (ts, ts, ts, source_id))
+    else:
+        conn.execute("""UPDATE sources SET last_fetched_at=?, fail_count=fail_count+1,
+                        last_error=?, updated_at=? WHERE id=?""", (ts, (error or "")[:500], ts, source_id))
+
+
+def source_has_history(conn: sqlite3.Connection, source_id: str) -> bool:
+    return conn.execute("SELECT 1 FROM seen_urls WHERE source_id = ? LIMIT 1", (source_id,)).fetchone() is not None
+
+
+# ---------- seen urls ----------
+
+def seen(conn: sqlite3.Connection, source_id: str, urls: Iterable[str]) -> set[str]:
+    urls = list(urls)
+    if not urls:
+        return set()
+    marks = ",".join("?" * len(urls))
+    rows = conn.execute(f"SELECT url FROM seen_urls WHERE source_id = ? AND url IN ({marks})",
+                        (source_id, *urls)).fetchall()
+    return {r["url"] for r in rows}
+
+
+def mark_seen(conn: sqlite3.Connection, source_id: str, url: str, status: str) -> None:
+    conn.execute("""INSERT INTO seen_urls (source_id, url, status, first_seen) VALUES (?,?,?,?)
+                    ON CONFLICT(source_id, url) DO UPDATE SET status=excluded.status""",
+                 (source_id, url, status, now_iso()))
+
+
+# ---------- items ----------
+
+def item_by_canonical(conn: sqlite3.Connection, canonical_url: str) -> sqlite3.Row | None:
+    return conn.execute("SELECT * FROM items WHERE canonical_url = ?", (canonical_url,)).fetchone()
+
+
+def insert_item(conn: sqlite3.Connection, item: dict, paragraphs: list[dict]) -> str:
+    """Insert an item, its paragraphs and its search row in one transaction."""
+    iid = new_id()
+    ts = now_iso()
+    row = {"id": iid, "created_at": ts, "updated_at": ts, **item}
+    row["meta_json"] = json.dumps(row.pop("meta", {}) or {}, sort_keys=True)
+    cols = ",".join(row)
+    with tx(conn):
+        conn.execute(f"INSERT INTO items ({cols}) VALUES ({','.join('?' * len(row))})", tuple(row.values()))
+        conn.executemany(
+            "INSERT INTO paragraphs (item_id, pid, idx, kind, text) VALUES (?,?,?,?,?)",
+            [(iid, p["pid"], p["idx"], p["kind"], p["text"]) for p in paragraphs])
+        conn.execute("INSERT INTO items_fts (item_id, title, content_text) VALUES (?,?,?)",
+                     (iid, row["title"], row.get("content_text") or row.get("summary") or ""))
+    return iid
+
+
+def get_http_cache(conn: sqlite3.Connection, url: str) -> sqlite3.Row | None:
+    return conn.execute("SELECT * FROM http_cache WHERE url = ?", (url,)).fetchone()
+
+
+def put_http_cache(conn: sqlite3.Connection, url: str, etag: str | None, last_modified: str | None) -> None:
+    conn.execute("""INSERT INTO http_cache (url, etag, last_modified, fetched_at) VALUES (?,?,?,?)
+                    ON CONFLICT(url) DO UPDATE SET etag=excluded.etag,
+                    last_modified=excluded.last_modified, fetched_at=excluded.fetched_at""",
+                 (url, etag, last_modified, now_iso()))

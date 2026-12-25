@@ -1,0 +1,34 @@
+[project]
+name = "reader"
+version = "0.1.0"
+description = "Personal tech reader: curated ingestion, clean reading, highlights and reading events"
+requires-python = ">=3.11"
+dependencies = [
+  "requests>=2.31",
+  "feedparser>=6.0",
+  "beautifulsoup4>=4.12",
+  "lxml>=5.0",
+  "trafilatura>=2.0",
+  "readability-lxml>=0.8",
+  "pyyaml>=6.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0"]
+
+[project.scripts]
+reader = "reader.cli:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["reader*"]
+
+[tool.setuptools.package-data]
+reader = ["db/schema.sql"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+filterwarnings = ["ignore::DeprecationWarning", "ignore:.*SOCKS.*"]

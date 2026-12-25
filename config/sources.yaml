@@ -1,0 +1,150 @@
+# Source of truth for what the reader ingests. Apply with:  reader sources sync
+#
+# adapter: rss            RSS/Atom. Optional config.feed_urls (several feeds, one source)
+#                         and config.filter: {category_in, url_regex, title_exclude_regex}
+# adapter: category_page  A section with no feed: config.link_pattern (regex on normalized
+#                         article URLs), optional config.container_selector
+# config.fetch:           follow_link (regex: read the linked page instead), selector (CSS,
+#                         last-resort extractor for this site)
+# All feed URLs were checked by hand on 2026-12-06/07.
+
+sources:
+  # ---------- T1 infra and systems ----------
+  - slug: aws-architecture
+    name: AWS Architecture Blog
+    adapter: rss
+    url: https://aws.amazon.com/blogs/architecture/feed/
+
+  - slug: all-things-distributed
+    name: All Things Distributed
+    adapter: rss
+    url: https://www.allthingsdistributed.com/atom.xml
+
+  - slug: netflix-techblog
+    name: Netflix TechBlog
+    adapter: rss
+    url: https://netflixtechblog.com/feed
+
+  - slug: cloudflare-engineering
+    name: Cloudflare (Engineering + Deep Dive)
+    adapter: rss
+    url: https://blog.cloudflare.com/tag/engineering/
+    config:
+      feed_urls:
+        - https://blog.cloudflare.com/tag/engineering/rss
+        - https://blog.cloudflare.com/tag/deep-dive/rss
+
+  - slug: meta-engineering
+    name: Engineering at Meta
+    adapter: rss
+    url: https://engineering.fb.com/feed/
+
+  - slug: google-research
+    name: Google Research Blog
+    adapter: rss
+    url: https://research.google/blog/rss/
+
+  - slug: dropbox-tech
+    name: Dropbox Tech Blog
+    adapter: rss
+    url: https://dropbox.tech/feed
+
+  - slug: discord-engineering
+    name: Discord Engineering
+    adapter: category_page
+    url: https://discord.com/category/engineering
+    fetch_interval_min: 720
+    config:
+      link_pattern: '^https://discord\.com/blog/[a-z0-9][a-z0-9.-]*$'
+
+  - slug: stripe-dev-engineering
+    name: Stripe Dev Blog (Engineering)
+    adapter: category_page
+    url: https://stripe.dev/blog/topic/engineering
+    fetch_interval_min: 720
+    config:
+      link_pattern: '^https://stripe\.dev/blog/(?!topic/|page/|tag/)[a-z0-9][a-z0-9.-]*$'
+
+  # ---------- T1 AI labs ----------
+  - slug: openai-engineering
+    name: OpenAI (Engineering)
+    adapter: rss
+    url: https://openai.com/news/rss.xml
+    config:
+      filter:
+        category_in: [Engineering]
+
+  - slug: google-deepmind
+    name: Google DeepMind
+    adapter: rss
+    url: https://deepmind.google/blog/rss.xml      # article links redirect to blog.google; canonical handles it
+
+  - slug: huggingface-blog
+    name: Hugging Face Blog (official posts)
+    adapter: rss
+    url: https://huggingface.co/blog/feed.xml
+    config:
+      filter:
+        url_regex: '^https://huggingface\.co/blog/[^/]+$'
+
+  - slug: anthropic-engineering
+    name: Anthropic Engineering (mirror)
+    adapter: rss
+    url: https://raw.githubusercontent.com/Olshansk/rss-feeds/main/feeds/feed_anthropic_engineering.xml
+
+  - slug: anthropic-news
+    name: Anthropic News (mirror)
+    adapter: rss
+    url: https://raw.githubusercontent.com/Olshansk/rss-feeds/main/feeds/feed_anthropic_news.xml
+
+  # ---------- T1 individuals ----------
+  - slug: martin-kleppmann
+    name: Martin Kleppmann
+    adapter: rss
+    url: https://feeds.feedburner.com/martinkl
+    fetch_interval_min: 720
+
+  - slug: murat-demirbas
+    name: Murat Demirbas (Metadata)
+    adapter: rss
+    url: https://muratbuffalo.blogspot.com/feeds/posts/default
+
+  - slug: lilian-weng
+    name: Lilian Weng (Lil'Log)
+    adapter: rss
+    url: https://lilianweng.github.io/index.xml
+    fetch_interval_min: 720
+
+  - slug: simon-willison
+    name: Simon Willison (long-form)
+    adapter: rss
+    url: https://simonwillison.net/atom/entries/
+
+  - slug: julia-evans
+    name: Julia Evans
+    adapter: rss
+    url: https://jvns.ca/atom.xml
+
+  - slug: marc-brooker
+    name: Marc Brooker
+    adapter: rss
+    url: https://brooker.co.za/blog/rss.xml
+
+  - slug: jepsen
+    name: Jepsen
+    adapter: rss
+    url: https://jepsen.io/blog.rss
+    fetch_interval_min: 720
+    config:
+      fetch:
+        follow_link: '^https://jepsen\.io/analyses/[^/#?]+$'   # blog post is a teaser; read the analysis
+
+  - slug: eugene-yan
+    name: Eugene Yan
+    adapter: rss
+    url: https://eugeneyan.com/rss/
+
+  - slug: hamel-husain
+    name: Hamel Husain
+    adapter: rss
+    url: https://hamel.dev/index.xml
