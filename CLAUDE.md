@@ -1,0 +1,46 @@
+# CLAUDE.md
+
+Context for working on this repo. Read this first.
+
+## What this is
+
+A personal tech reader for one user (Ye). It ingests a small, curated set of engineering blogs and papers as **full text**, offers a clean reading view with highlights, and records reading events from day one. Recommendation and "knowledge state" features come in phase 2 and depend on the data phase 1 collects.
+
+Full spec: PRD v0.2 (Google Doc): https://docs.google.com/document/d/1IA8giC9toZzmyYtZazURENzZakZSEuKemUI3xYI3qlg/edit
+Section 16 of the PRD is the decision record; follow it.
+
+## Milestones
+
+| | Scope | Status |
+|---|---|---|
+| M1 weekend 1 | Ingestion core (backend/reader/ingest) | done, 28 tests, not yet run against live sites |
+| M1 weekend 2 | FastAPI API + React (Vite, TypeScript) web reader: inbox, filters, reading view, j/k/e/s shortcuts, highlights anchored to paragraph ids, read_tick events, FTS search, manual import (URL, arXiv ID) | next |
+| M1 weekend 3 | Deploy: CDK (Python) for EC2 t4g.micro in us-west-2, IAM role, SSM Session Manager (no SSH), EBS snapshots, $15 budget alarm; Docker; Tailscale for access | |
+
+M1 = all P0 requirements in the PRD. P1 (PWA install, Obsidian export, paper channels HF/OpenReview, source health UI) is M2. Don't pull P1/P2 into M1.
+
+## Decisions that constrain the code
+
+- **Ingestion:** feeds only discover URLs. Always fetch the original page, archive raw HTML in the BlobStore, extract (trafilatura -> readability -> per-source CSS selector), validate, then fall back to feed content, then summary only. Never trust feed bodies as the article.
+- **Politeness:** >= 2 s between requests per host, obey robots.txt, conditional GET, max 3 tries with backoff, identifiable User-Agent.
+- **Dedupe key:** normalized canonical URL (after redirects and `rel=canonical`).
+- **Paragraph ids:** `p<index>-<sha1(text)[:8]>`. Highlights point at these. Don't change the scheme without a migration plan.
+- **Sync-ready schema:** UUID keys, `updated_at` and `deleted_at` (soft delete) on every table; `events` is append-only. Phase 2 adds SwiftUI macOS + iOS apps that sync by `updated_at`.
+- **"Finished" is computed** at query time from raw read_tick events (blog: scroll >= 90%, paper: >= 80% of body, active time >= 30% of estimate, min 30 s, or manual). Store raw signals, not the verdict.
+- **API is action-shaped** (highlight paragraph, archive item, ...). Phase 3 may expose these as tools to a voice agent.
+- **LLM layer (phase 2):** model-agnostic, abstracted by task (ClaimExtractor, ClaimJudge, Embedder); provider chosen in config.
+- **Sources:** `config/sources.yaml` is the source of truth; `reader sources sync` applies it. English sources only for now; manual import accepts any language.
+- **Public repo:** never commit secrets, tokens, `.env`, or the `data/` folder.
+
+## Commands
+
+```bash
+cd backend && pip install -e ".[dev]"
+python -m pytest -q                      # must pass before every commit
+export READER_DATA_DIR=./data
+reader sources sync && reader ingest --force && reader stats
+```
+
+## Immediate next step
+
+Run `reader ingest --force` against the live sites and review `reader stats`. For any source with `summary_only`, `too_short`, `summary_not_found` or a failed discover: inspect the archived raw HTML, then fix it in `config/sources.yaml` (selector / link_pattern / filter) or in the extractor, and add a test that reproduces it.
