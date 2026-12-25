@@ -44,7 +44,7 @@ cd backend
 pip install -e ".[dev]"
 python -m pytest -q
 
-export READER_DATA_DIR=./data          # database + blobs go here
+export READER_DATA_DIR=~/.tech-reader/data          # database + blobs go here
 reader sources sync                     # load config/sources.yaml
 reader ingest --force                   # fetch every source once
 reader stats                            # what came in, by source and extraction status

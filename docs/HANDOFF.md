@@ -1,6 +1,6 @@
 # Handoff (2026-12-24)
 
-Work so far happened in a claude.ai chat with a sandbox that could not reach the live sites. This file says where things stand, so a Claude Code session can continue.
+Work so far happened in a claude.ai chat with a sandbox that could not reach the live sites. This file says where things stand, so a coding agent (Claude Code, Codex, ... usually launched from Orca) can continue.
 
 ## Done
 
@@ -20,7 +20,7 @@ The ingestion code has **never run against the real sites**. Expect some sources
 
 ## Next steps, in order
 
-1. **Live run.** `reader sources sync && reader ingest --force && reader stats`. For each failing or `summary_only` source: look at the archived raw HTML under `data/blobs/raw/`, fix the config or the extractor, and add a regression test. Target: every source yields full text, or is consciously marked summary-only with a reason.
+1. **Live run.** `reader sources sync && reader ingest --force && reader stats`. For each failing or `summary_only` source: look at the archived raw HTML under `$READER_DATA_DIR/blobs/raw/`, fix the config or the extractor, and add a regression test. Target: every source yields full text, or is consciously marked summary-only with a reason.
 2. **Push** to a new public repo `github.com/Seanxiaao/<name>` (create it empty: no README, .gitignore or license). Ask Ye about adding an MIT LICENSE.
 3. **M1 weekend 2:** FastAPI API and a React + Vite + TypeScript web reader. Scope is in CLAUDE.md and PRD section 7. Keep the API action-shaped.
 4. **M1 weekend 3:** CDK deploy (see CLAUDE.md), then re-run all sources from EC2, because the server's IP may be treated differently from a home connection.
