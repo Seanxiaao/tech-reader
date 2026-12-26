@@ -133,7 +133,8 @@ sources:
   - slug: jepsen
     name: Jepsen
     adapter: rss
-    url: https://jepsen.io/blog.rss
+    url: https://jepsen.io/blog.rss            # release notes and announcements are < 150 words:
+                                               # summary_only is expected for those, not a bug
     fetch_interval_min: 720
     config:
       fetch:
@@ -142,7 +143,7 @@ sources:
   - slug: eugene-yan
     name: Eugene Yan
     adapter: rss
-    url: https://eugeneyan.com/rss/
+    url: https://eugeneyan.com/rss/            # talk pages (slides/video) stay summary_only, as expected
 
   - slug: hamel-husain
     name: Hamel Husain

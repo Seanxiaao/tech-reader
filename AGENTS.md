@@ -14,7 +14,7 @@ Current status, open risks and next steps: `docs/HANDOFF.md`.
 
 | | Scope | Status |
 |---|---|---|
-| M1 weekend 1 | Ingestion core (backend/reader/ingest) | done, 28 tests, not yet run against live sites |
+| M1 weekend 1 | Ingestion core (backend/reader/ingest) | done; live run 2026-12-24: 222 of 229 articles in full text |
 | M1 weekend 2 | FastAPI API + React (Vite, TypeScript) web reader: inbox, filters, reading view, j/k/e/s shortcuts, highlights anchored to paragraph ids, read_tick events, FTS search, manual import (URL, arXiv ID) | next |
 | M1 weekend 3 | Deploy: CDK (Python) for EC2 t4g.micro in us-west-2, IAM role, SSM Session Manager (no SSH), EBS snapshots, $15 budget alarm; Docker; Tailscale for access | |
 
@@ -40,11 +40,12 @@ cd backend && pip install -e ".[dev]"
 python -m pytest -q                      # must pass before every commit
 export READER_DATA_DIR=~/.tech-reader/data
 reader sources sync && reader ingest --force && reader stats
+reader reextract                         # after changing extraction rules: redo from archived HTML, no network
 ```
 
 ## Immediate next step
 
-Run `reader ingest --force` against the live sites and review `reader stats`. For any source with `summary_only`, `too_short`, `summary_not_found` or a failed discover: inspect the archived raw HTML, then fix it in `config/sources.yaml` (selector / link_pattern / filter) or in the extractor, and add a test that reproduces it.
+The first live run is done (results in `docs/HANDOFF.md`). Next is M1 weekend 2. When a source later shows `summary_only`, `too_short`, `shorter_than_expected` or a failed discover, inspect the archived raw HTML, then fix it in `config/sources.yaml` (selector / link_pattern / filter) or in the extractor, and add a test that reproduces it.
 
 ## Parallel worktrees (Orca)
 

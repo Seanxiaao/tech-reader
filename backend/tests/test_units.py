@@ -34,7 +34,29 @@ def test_normalized_html_carries_data_pid():
     assert f'data-pid="{blocks[0].pid}"' in content_html
 
 
+def test_loose_text_in_containers_becomes_paragraphs():
+    _, _, blocks = normalize("<div>Bare text with <a href='/x'>a link</a> and more.<!-- no --><p>Block.</p>"
+                             "Tail <span>text</span>.</div>")
+    assert [(b.kind, b.text) for b in blocks] == [
+        ("p", "Bare text with a link and more."), ("p", "Block."), ("p", "Tail text .")]
+
+
 # ---------- validate / extract ----------
+
+def test_inline_code_does_not_cut_paragraphs():
+    # OpenAI "Inside the Codex sandbox" lost 36% of its words: everything after inline code.
+    body = ("<p>Commands may write to <code>~/Pictures</code> while network access stays blocked by default.</p>"
+            "<ul><li>Use <code>git status</code> before every commit you make.</li></ul>")
+    r = ex.extract(article_html("Sandbox", extra_body=body), "https://x.test/a")
+    assert r.method == "trafilatura"
+    _, _, blocks = normalize(r.html)
+    texts = {b.text: b for b in blocks}
+    p = texts["Commands may write to ~/Pictures while network access stays blocked by default."]
+    assert p.kind == "p" and "<code>~/Pictures</code>" in p.html
+    assert "Use git status before every commit you make." in texts
+    [pre] = [b for b in blocks if b.kind == "pre"]           # the real code block is still one
+    assert pre.text == "def elect(term):\n    return majority(term)"
+
 
 def test_full_article_extracts_ok_and_drops_navigation():
     r = ex.extract(article_html("Raft at scale"), "https://x.test/a", summary=SENTENCES[0])
@@ -47,10 +69,41 @@ def test_teaser_page_fails_validation():
     assert not r.ok and r.status == "too_short"
 
 
-def test_validate_rejects_wrong_part_of_page():
-    body = "<p>" + " ".join(["Unrelated cookie banner and newsletter text."] * 40) + "</p>"
-    assert ex.validate(body, "Raft elects a leader by majority vote and uses terms to detect stale leaders.") \
-        == "summary_not_found"
+def test_summary_missing_from_text_is_a_warning_not_a_rejection():
+    # Eugene Yan, OpenAI, Cloudflare, ...: the feed summary is a blurb written separately.
+    blurb = "How benchmarks are built, the bugs they have, and hot takes on what should change."
+    r = ex.extract(article_html("Evals"), "https://x.test/a", summary=blurb)
+    assert r.ok and r.status == "ok" and r.warning == "summary_not_found"
+    assert ex.extract(article_html("Evals"), "https://x.test/a", summary=SENTENCES[0]).warning is None
+
+
+def test_much_longer_candidate_replaces_a_truncated_one(monkeypatch):
+    # Discord "Cost Attribution": trafilatura found 693 words, readability 2684.
+    def body(n):
+        return "".join(f"<p>{paragraph(i)}</p>" for i in range(n))
+    monkeypatch.setattr(ex, "_trafilatura", lambda h, u: body(4))
+    monkeypatch.setattr(ex, "_readability", lambda h, u: body(12))
+    assert ex.extract("<html></html>", "https://x.test/a").method == "readability"
+    monkeypatch.setattr(ex, "_readability", lambda h, u: body(5))        # slightly longer: keep the first
+    assert ex.extract("<html></html>", "https://x.test/a").method == "trafilatura"
+
+
+def test_page_meta_reads_date_from_json_ld():
+    # Stripe: no meta tag, only JSON-LD.
+    page = """<html><head><script type="application/ld+json">{"@context": "https://schema.org", "@graph": [
+        {"@type": "WebSite", "datePublished": "2001-01-01"},
+        {"@type": "BlogPosting", "datePublished": "2026-07-16"}]}</script></head><body><h1>T</h1></body></html>"""
+    assert ex.page_meta(page).published_at == "2026-07-16"
+    assert ex.page_meta('<script type="application/ld+json">{oops</script><h1>T</h1>').published_at is None
+
+
+def test_page_meta_reads_visible_date_next_to_title():
+    # Discord: a bare <div> after the title. Dates inside sentences or related posts don't count.
+    page = "<h1>Voice</h1><div>David Chen</div><div>June 9, 2026</div><p>Text</p><h3>May 1, 2020</h3>"
+    assert ex.page_meta(page).published_at == "2026-06-09"
+    json_ld = '<script type="application/ld+json">{"@type": "BlogPosting", "datePublished": "Jun 10, 2026"}</script>'
+    assert ex.page_meta(json_ld + page).published_at == "2026-06-09"     # unusable JSON-LD date is skipped
+    assert ex.page_meta("<h1>Voice</h1><p>On June 9, 2026 we shipped.</p>").published_at is None
 
 
 def test_validate_rejects_link_farms():

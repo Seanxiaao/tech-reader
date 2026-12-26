@@ -5,22 +5,25 @@ Work so far happened in a claude.ai chat with a sandbox that could not reach the
 ## Done
 
 - PRD v0.2 written and reviewed: `docs/PRD.md` (Chinese; the Google Doc is the master copy). Section 16 lists the decisions.
-- **M1 weekend 1, the ingestion core** (`backend/reader/`): config, SQLite schema with FTS5, LocalBlobStore, URL normalization, a polite fetcher, RSS and category-page adapters, HTML normalization with paragraph ids, extraction and validation, the pipeline, source sync from YAML and OPML, and the CLI. 28 offline tests pass.
+- **M1 weekend 1, the ingestion core** (`backend/reader/`): config, SQLite schema with FTS5, LocalBlobStore, URL normalization, a polite fetcher, RSS and category-page adapters, HTML normalization with paragraph ids, extraction and validation, the pipeline, source sync from YAML and OPML, and the CLI. Offline tests pass.
 - `config/sources.yaml`: 23 sources, with the special cases already settled (see the comments in that file).
 - Separate repo `github.com/Seanxiaao/category-feeds`: a GitHub Action that builds RSS for Discord, Stripe and OpenAI engineering. It was a stopgap for the Inoreader trial. Retire it once this app ingests those sources itself (the code here already does).
 
-## Not verified yet
+## Live run (2026-12-24, from a home connection)
 
-The ingestion code has **never run against the real sites**. Expect some sources to need fixes. Likely problem areas:
+All 23 sources were reachable. 222 of 229 articles have full text extracted from the original page. The other 7 are `summary_only` on purpose: 6 short Jepsen announcements and 1 Eugene Yan talk page, all under 150 words.
 
-- Discord and Stripe category pages (`category_page` adapter): the link patterns came from page snapshots and may change.
-- Sites that block or slow down non-browser clients (some return 403 to unknown User-Agents).
-- Extraction validation thresholds (≥150 words, ≥2× the summary, containing the summary's first sentence, link density ≤ 0.4) could reject good articles on some sites.
+Fixed, each with a regression test: summary checks that rejected good articles, truncated trafilatura output, text lost around inline code, titles and dates of Discord and Stripe, and failed articles never retried after a 304.
+
+Still open:
+
+- trafilatura drops math formulas (seen on Lilian Weng and Hugging Face); readability keeps the LaTeX. Decide together with math rendering in the reading view.
+- `summary_not_found` is now a warning in `items.meta_json`, not a rejection. About half of the articles carry it, so it is a hint for debugging, not an alarm.
 - Uber Engineering has no working feed. It is not in sources.yaml; PRD 6.2 still lists it and needs updating.
 
 ## Next steps, in order
 
-1. **Live run.** `reader sources sync && reader ingest --force && reader stats`. For each failing or `summary_only` source: look at the archived raw HTML under `$READER_DATA_DIR/blobs/raw/`, fix the config or the extractor, and add a regression test. Target: every source yields full text, or is consciously marked summary-only with a reason.
+1. ~~**Live run.**~~ Done, see above.
 2. **Push** to a new public repo `github.com/Seanxiaao/<name>` (create it empty: no README, .gitignore or license). Ask Ye about adding an MIT LICENSE.
 3. **M1 weekend 2:** FastAPI API and a React + Vite + TypeScript web reader. Scope is in CLAUDE.md and PRD section 7. Keep the API action-shaped.
 4. **M1 weekend 3:** CDK deploy (see CLAUDE.md), then re-run all sources from EC2, because the server's IP may be treated differently from a home connection.

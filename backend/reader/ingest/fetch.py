@@ -65,11 +65,16 @@ class Fetcher:
         self.transport = transport or requests_transport()
         self.sleep = sleep
         self.clock = clock
+        self._validators: dict[str, tuple[str | None, str | None]] = {}   # url -> (etag, last-modified)
         self._last: dict[str, float] = {}
         self._robots: dict[str, urllib.robotparser.RobotFileParser] = {}
 
     def get(self, url: str, *, conditional: bool = False) -> Response:
-        """GET with politeness. With conditional=True, sends ETag/If-Modified-Since and may return 304."""
+        """GET with politeness. With conditional=True, sends ETag/If-Modified-Since and may return 304.
+
+        New validators are held until `commit_validators`: saving them before the feed's articles
+        are stored would turn a failed article into a 304 next time, so it would never be retried.
+        """
         if not self._allowed(url):
             raise FetchError(f"robots.txt disallows {url}")
         headers = {"User-Agent": self.settings.user_agent,
@@ -83,8 +88,16 @@ class Fetcher:
 
         resp = self._with_retries(url, headers)
         if conditional and resp.status == 200:
-            db.put_http_cache(self.conn, url, resp.headers.get("etag"), resp.headers.get("last-modified"))
+            self._validators[url] = (resp.headers.get("etag"), resp.headers.get("last-modified"))
         return resp
+
+    def commit_validators(self) -> None:
+        for url, (etag, last_modified) in self._validators.items():
+            db.put_http_cache(self.conn, url, etag, last_modified)
+        self._validators.clear()
+
+    def discard_validators(self) -> None:
+        self._validators.clear()
 
     # ---------- internals ----------
 

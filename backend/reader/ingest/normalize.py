@@ -12,6 +12,7 @@ import re
 from dataclasses import dataclass
 
 from bs4 import BeautifulSoup, NavigableString, Tag
+from bs4.element import PreformattedString
 
 BLOCK_TAGS = {"p", "h1", "h2", "h3", "h4", "h5", "h6", "pre", "li", "blockquote",
               "figure", "table", "dt", "dd"}
@@ -57,15 +58,35 @@ def normalize(html: str) -> tuple[str, str, list[Block]]:
 
 
 def _walk(node: Tag):
-    for child in node.children:
-        if isinstance(child, NavigableString) or not isinstance(child, Tag):
+    """Yield blocks in order. Text and inline elements lying directly in a container are
+    gathered into one paragraph per run, so no text is dropped."""
+    run: list = []
+    for child in list(node.children):
+        if isinstance(child, PreformattedString):            # comments, doctype, CDATA
             continue
-        if child.name in BLOCK_TAGS:
+        is_tag = isinstance(child, Tag)
+        is_block = is_tag and child.name in BLOCK_TAGS
+        is_container = is_tag and not is_block and (
+            child.find(list(BLOCK_TAGS)) is not None or child.name in CONTAINER_TAGS - {"span"})
+        if not (is_block or is_container):
+            run.append(child)
+            continue
+        yield from _paragraph(run)
+        run = []
+        if is_block:
             yield child
-        elif child.name in CONTAINER_TAGS or child.find(list(BLOCK_TAGS)):
+        else:
             yield from _walk(child)
-        elif child.get_text(strip=True):        # stray inline content: wrap it as a paragraph
-            yield child.wrap(BeautifulSoup("", "lxml").new_tag("p"))
+    yield from _paragraph(run)
+
+
+def _paragraph(run: list):
+    if any((n.get_text() if isinstance(n, Tag) else str(n)).strip() for n in run):
+        p = BeautifulSoup("", "lxml").new_tag("p")
+        run[0].insert_before(p)
+        for n in run:
+            p.append(n.extract())
+        yield p
 
 
 def _clean_pre(soup: BeautifulSoup, text: str) -> Tag:

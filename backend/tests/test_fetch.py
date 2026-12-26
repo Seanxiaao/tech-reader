@@ -45,4 +45,6 @@ def test_conditional_get_sends_validators_and_handles_304(pipeline, net):
 
     net.routes["https://x.test/feed"] = feed
     assert pipeline.fetcher.get("https://x.test/feed", conditional=True).status == 200
+    assert not pipeline.fetcher.get("https://x.test/feed", conditional=True).not_modified   # not committed yet
+    pipeline.fetcher.commit_validators()
     assert pipeline.fetcher.get("https://x.test/feed", conditional=True).not_modified

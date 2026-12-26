@@ -20,7 +20,7 @@ from reader.config import Settings
 from reader.ingest import extract as ex
 from reader.ingest.adapters import Discovered, get_adapter
 from reader.ingest.fetch import Fetcher
-from reader.ingest.normalize import normalize, word_count
+from reader.ingest.normalize import Block, normalize, word_count
 from reader.ingest.urls import normalize_url
 
 log = logging.getLogger("reader.ingest")
@@ -38,6 +38,18 @@ class SourceReport:
     not_modified: bool = False
     error: str | None = None
     statuses: dict[str, int] = field(default_factory=dict)   # extraction_status -> count
+
+
+@dataclass
+class Content:
+    """What to store for one article: columns of `items`, its blocks, and extraction details."""
+    fields: dict
+    blocks: list[Block]
+    result: ex.Extraction
+
+
+# Better content never gets replaced by worse on re-extraction.
+_RANK = {"summary_only": 0, "feed": 1, "extracted": 2}
 
 
 class Pipeline:
@@ -72,6 +84,7 @@ class Pipeline:
     def run_source(self, row: sqlite3.Row) -> SourceReport:
         source = {**dict(row), "config": json.loads(row["config_json"])}
         report = SourceReport(slug=row["slug"], ok=False)
+        self.fetcher.discard_validators()
         try:
             found = get_adapter(row["adapter"]).discover(source, self.fetcher)
         except Exception as e:
@@ -110,6 +123,10 @@ class Pipeline:
                 report.added += 1
                 report.statuses[status] = report.statuses.get(status, 0) + 1
             db.mark_seen(self.conn, row["id"], u, "duplicate" if status == "duplicate" else "ingested")
+
+        # Accept a 304 next time only if nothing from this feed is still waiting.
+        if report.failed == 0 and (first_run or not rest):
+            self.fetcher.commit_validators()
 
         report.ok = True
         db.mark_source_result(self.conn, row["id"], ok=True)
@@ -159,43 +176,100 @@ class Pipeline:
         raw_key = content_key("raw", raw, "html")
         self.blobs.put(raw_key, raw)
 
-        summary = d.summary or meta.description
-        result = ex.extract(content_page, content_url, summary=summary, selector=fetch_cfg.get("selector"))
-
-        if result.ok:
-            body, content_source, method = result.html, "extracted", result.method
-        elif d.feed_html and word_count(BeautifulSoup(d.feed_html, "lxml").get_text(" ")) >= 150:
-            body, content_source, method = d.feed_html, "feed", "feed"
-        else:
-            body, content_source, method = None, "summary_only", None
-
-        content_html, content_text, blocks = normalize(body) if body else ("", "", [])
+        content = self._content(content_page, content_url, summary=d.summary, description=meta.description,
+                                feed_html=d.feed_html, selector=fetch_cfg.get("selector"))
+        result = content.result
+        # Link text on a listing page comes with labels and dates; the article's own title is clean.
+        title = meta.title or d.title if source["adapter"] == "category_page" else d.title or meta.title
         item = {
             "source_id": source["id"],
             "url": d.url,
             "canonical_url": canonical,
             "external_id": _arxiv_id(canonical),
-            "title": d.title or meta.title or canonical,
+            "title": title or canonical,
             "author": d.author or meta.author,
-            "summary": summary,
             "published_at": d.published_at or _iso(meta.published_at),
             "discovered_at": db.now_iso(),
             "fetched_at": db.now_iso(),
+            "raw_blob_key": raw_key,
+            **content.fields,
+            "lang": meta.lang,
+            "meta": {"attempts": result.attempts, "warning": result.warning,
+                     "content_url": content_url, "categories": d.categories},
+            "state": state,
+        }
+        db.insert_item(self.conn, item, _paragraphs(content.blocks))
+        source_kind = content.fields["content_source"]
+        return result.status if source_kind == "extracted" else source_kind
+
+    def _content(self, page: str, url: str, *, summary: str | None, description: str | None,
+                 feed_html: str | None, selector: str | None) -> Content:
+        """Extract, validate, fall back, normalize. Shared by ingestion and re-extraction."""
+        if ex.is_full_text(summary):                         # the "summary" is the whole post
+            feed_html, summary = feed_html or summary, None
+        summary = summary or description
+        result = ex.extract(page, url, summary=summary, selector=selector)
+
+        if result.ok:
+            body, content_source, method = result.html, "extracted", result.method
+        elif ex.is_full_text(feed_html):
+            body, content_source, method = feed_html, "feed", "feed"
+        else:
+            body, content_source, method = None, "summary_only", None
+
+        content_html, content_text, blocks = normalize(body) if body else ("", "", [])
+        return Content(blocks=blocks, result=result, fields={
+            "summary": summary,
             "content_html": content_html or None,
             "content_text": content_text or None,
-            "raw_blob_key": raw_key,
             "content_source": content_source,
             "extraction_method": method,
             "extraction_status": result.status if content_source != "feed" else f"feed_fallback:{result.status}",
             "extractor_version": ex.EXTRACTOR_VERSION,
             "word_count": word_count(content_text),
-            "lang": meta.lang,
-            "meta": {"attempts": result.attempts, "content_url": content_url, "categories": d.categories},
-            "state": state,
-        }
-        paragraphs = [{"pid": b.pid, "idx": b.idx, "kind": b.kind, "text": b.text} for b in blocks]
-        db.insert_item(self.conn, item, paragraphs)
-        return result.status if content_source == "extracted" else content_source
+        })
+
+    # ---------- re-extraction from archived HTML ----------
+
+    def reextract(self, slugs: list[str] | None = None) -> dict[str, dict[str, int]]:
+        """Run the current extractor over stored raw HTML, without touching the network.
+
+        Returns {source slug: {outcome: count}}. An item keeps what it has if the new result
+        is worse, or if it has highlights (they point at its current paragraph ids).
+        """
+        out: dict[str, dict[str, int]] = {}
+        for row in db.items_with_raw(self.conn, slugs):
+            outcome = self._reextract_one(row)
+            counts = out.setdefault(row["slug"], {})
+            counts[outcome] = counts.get(outcome, 0) + 1
+        return out
+
+    def _reextract_one(self, row: sqlite3.Row) -> str:
+        if db.has_highlights(self.conn, row["id"]):
+            return "kept_has_highlights"
+        fetch_cfg = json.loads(row["config_json"]).get("fetch", {})
+        info = json.loads(row["meta_json"])
+        page = self.blobs.get(row["raw_blob_key"]).decode("utf-8")
+        page_meta = ex.page_meta(page)
+        content = self._content(page, info.get("content_url") or row["url"], summary=row["summary"],
+                                description=page_meta.description, feed_html=None,
+                                selector=fetch_cfg.get("selector"))
+        new_source = content.fields["content_source"]
+        if _RANK[new_source] < _RANK[row["content_source"]]:
+            return "kept_better_content"
+
+        fields = dict(content.fields)
+        if not fetch_cfg.get("follow_link"):                 # else the archived page is not the post itself
+            fields["published_at"] = row["published_at"] or _iso(page_meta.published_at)
+            if row["adapter"] == "category_page" and page_meta.title:
+                fields["title"] = page_meta.title
+        info.update(attempts=content.result.attempts, warning=content.result.warning)
+        db.update_item_content(self.conn, row["id"], {**fields, "meta": info}, _paragraphs(content.blocks))
+        return new_source
+
+
+def _paragraphs(blocks: list[Block]) -> list[dict]:
+    return [{"pid": b.pid, "idx": b.idx, "kind": b.kind, "text": b.text} for b in blocks]
 
 
 def _find_link(html: str, base: str, pattern: str) -> str | None:

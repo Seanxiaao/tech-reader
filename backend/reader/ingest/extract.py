@@ -1,13 +1,19 @@
 """Full-text extraction with validation and fallbacks (F-3).
 
 Order: trafilatura -> readability -> per-source CSS selector. Every candidate is checked
-by `validate`; the first one that passes wins. If none passes, the caller falls back to
-the feed's own full content, then to "summary only".
+by `validate`; the first one that passes wins, unless a later one that also passes is much
+longer (the first was cut off). If none passes, the caller falls back to the feed's own
+full content, then to "summary only".
+
+A summary that does not appear in the text is only a warning: most sites write a separate
+blurb for the feed, so its absence says little about the extraction.
 """
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass, field
+from datetime import datetime
 from difflib import SequenceMatcher
 
 import trafilatura
@@ -16,7 +22,9 @@ from readability import Document
 
 from reader.ingest.normalize import word_count
 
-EXTRACTOR_VERSION = "1"   # bump when extraction rules change; lets us find items to re-extract
+EXTRACTOR_VERSION = "2"   # bump when extraction rules change; lets us find items to re-extract
+FULL_TEXT_WORDS = 150      # at least this many words is an article body, fewer is a teaser
+MUCH_LONGER = 1.5          # a later candidate this many times longer replaces an earlier one
 
 
 @dataclass
@@ -36,6 +44,7 @@ class Extraction:
     status: str
     html: str | None = None
     attempts: dict[str, str] = field(default_factory=dict)   # method -> validation status
+    warning: str | None = None                               # suspicious, but not a reason to reject
 
 
 def page_meta(html: str) -> PageMeta:
@@ -59,7 +68,7 @@ def page_meta(html: str) -> PageMeta:
         title=meta("og:title", "twitter:title") or (soup.title.get_text(strip=True) if soup.title else None),
         description=meta("og:description", "description", "twitter:description"),
         published_at=meta("article:published_time", "og:published_time", "date", "publish_date")
-        or (time_tag["datetime"] if time_tag else None),
+        or _json_ld_date(soup) or (time_tag["datetime"] if time_tag else None) or _date_near_title(soup),
         author=meta("author", "article:author"),
         lang=lang,
     )
@@ -67,6 +76,7 @@ def page_meta(html: str) -> PageMeta:
 
 def extract(html: str, url: str, *, summary: str | None = None, selector: str | None = None) -> Extraction:
     attempts: dict[str, str] = {}
+    best: tuple[int, str, str] | None = None                 # (words, method, html)
     for method, fn in (("trafilatura", _trafilatura),
                        ("readability", _readability),
                        ("selector", lambda h, u: _selector(h, selector) if selector else None)):
@@ -77,7 +87,14 @@ def extract(html: str, url: str, *, summary: str | None = None, selector: str | 
         status = validate(candidate, summary)
         attempts[method] = status
         if status == "ok":
-            return Extraction(ok=True, method=method, status="ok", html=candidate, attempts=attempts)
+            words = word_count(_plain(candidate))
+            if best is None or words > MUCH_LONGER * best[0]:
+                best = (words, method, candidate)
+    if best:
+        _, method, body = best
+        found = not summary or _contains_first_sentence(_plain(body), _plain(summary))
+        return Extraction(ok=True, method=method, status="ok", html=body, attempts=attempts,
+                          warning=None if found else "summary_not_found")
     worst = next((s for s in attempts.values() if s != "empty"), "failed")
     return Extraction(ok=False, method=None, status=worst, attempts=attempts)
 
@@ -87,13 +104,11 @@ def validate(candidate_html: str, summary: str | None) -> str:
     soup = BeautifulSoup(candidate_html, "lxml")
     text = soup.get_text(" ", strip=True)
     words = word_count(text)
-    if words < 150:
+    if words < FULL_TEXT_WORDS:
         return "too_short"                      # a teaser or just navigation
     summary_text = _plain(summary) if summary else ""
     if summary_text and words < 2 * word_count(summary_text):
         return "shorter_than_expected"          # barely longer than the feed's summary
-    if summary_text and not _contains_first_sentence(text, summary_text):
-        return "summary_not_found"              # probably extracted the wrong part of the page
     link_words = sum(word_count(a.get_text(" ", strip=True)) for a in soup.find_all("a"))
     if words and link_words / words > 0.4:
         return "too_many_links"                 # looks like a list page or navigation
@@ -103,9 +118,24 @@ def validate(candidate_html: str, summary: str | None) -> str:
 # ---------- extractors ----------
 
 def _trafilatura(html: str, url: str) -> str | None:
-    return trafilatura.extract(html, url=url, output_format="html", include_formatting=True,
-                               include_links=True, include_images=True, include_tables=True,
-                               favor_recall=True)
+    out = trafilatura.extract(html, url=url, output_format="html", include_formatting=True,
+                              include_links=True, include_images=True, include_tables=True,
+                              favor_recall=True)
+    return _restore_inline_code(out) if out else None
+
+
+def _restore_inline_code(html: str) -> str:
+    """trafilatura writes inline code as <pre> inside <p>. HTML parsers close the <p> there,
+    which cuts the sentence in pieces, so turn those back into <code>."""
+    soup = BeautifulSoup(html, "html.parser")                # unlike lxml, keeps <pre> inside <p>
+    for pre in soup.find_all("pre"):
+        if pre.find("pre") or pre.find_parent("pre"):
+            continue                                         # nested <pre><pre> is a real code block
+        one_line = "\n" not in pre.get_text().strip()
+        if pre.find_parent(["p", "h1", "h2", "h3", "h4", "h5", "h6", "a"]) or (
+                one_line and pre.find_parent(["li", "td", "th", "dt", "dd"])):
+            pre.name = "code"
+    return str(soup)
 
 
 def _readability(html: str, url: str) -> str | None:
@@ -121,6 +151,53 @@ def _selector(html: str, selector: str) -> str | None:
 
 
 # ---------- helpers ----------
+
+def is_full_text(html_or_text: str | None) -> bool:
+    """Is this long enough to be the article itself? Some feeds put the whole post in <summary>."""
+    return bool(html_or_text) and word_count(_plain(html_or_text)) >= FULL_TEXT_WORDS
+
+
+def _json_ld_date(soup: BeautifulSoup) -> str | None:
+    """datePublished of the first article-like object in the page's JSON-LD."""
+    def walk(node):
+        if isinstance(node, list):
+            for n in node:
+                yield from walk(n)
+        elif isinstance(node, dict):
+            types = node.get("@type") or []
+            types = types if isinstance(types, list) else [types]
+            if any(str(t).endswith(("Article", "Posting")) for t in types) and node.get("datePublished"):
+                yield str(node["datePublished"])
+            yield from walk(list(node.values()))
+
+    for script in soup.find_all("script", type="application/ld+json"):
+        try:
+            data = json.loads(script.get_text())
+        except ValueError:
+            continue
+        for date in walk(data):
+            try:
+                datetime.fromisoformat(date.replace("Z", "+00:00"))
+            except ValueError:
+                continue                                     # Discord: "Apr 28, 2026"
+            return date
+    return None
+
+
+def _date_near_title(soup: BeautifulSoup) -> str | None:
+    """Last resort: a line reading exactly "June 9, 2026" shortly after the <h1> (Discord)."""
+    h1 = soup.find("h1")
+    if not h1:
+        return None
+    lines = (s.strip() for s in h1.find_all_next(string=True))
+    for _, line in zip(range(25), (s for s in lines if s)):
+        for fmt in ("%B %d, %Y", "%b %d, %Y"):
+            try:
+                return datetime.strptime(line, fmt).date().isoformat()
+            except ValueError:
+                pass
+    return None
+
 
 def _plain(html_or_text: str) -> str:
     return " ".join(BeautifulSoup(html_or_text, "lxml").get_text(" ", strip=True).split())

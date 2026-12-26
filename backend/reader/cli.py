@@ -4,6 +4,7 @@
   reader sources import-opml FILE     print a sources.yaml built from an OPML export
   reader sources list                 sources with health (last fetch, failures)
   reader ingest [--source SLUG] [--force]   run due sources once (or the ones named)
+  reader reextract [--source SLUG]    redo extraction from archived HTML, no network
   reader worker [--tick SECONDS]      loop forever, running sources when they are due
   reader import URL                   manual import of one article
   reader stats                        item counts by source and extraction status
@@ -50,6 +51,9 @@ def main(argv: list[str] | None = None) -> int:
     ing.add_argument("--source", action="append", dest="slugs")
     ing.add_argument("--force", action="store_true", help="run every source, due or not")
 
+    rex = sub.add_parser("reextract")
+    rex.add_argument("--source", action="append", dest="slugs")
+
     wk = sub.add_parser("worker")
     wk.add_argument("--tick", type=int, default=300, help="seconds between due-source checks")
 
@@ -77,6 +81,9 @@ def main(argv: list[str] | None = None) -> int:
                   f"fails={r['fail_count']}{flag}{err}")
     elif args.cmd == "ingest":
         _print_reports(pipeline.run(args.slugs, force=args.force))
+    elif args.cmd == "reextract":
+        for slug, counts in pipeline.reextract(args.slugs).items():
+            print(f"{slug:28} {counts}")
     elif args.cmd == "worker":
         logging.info("worker started; checking every %ss", args.tick)
         while True:

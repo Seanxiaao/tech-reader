@@ -125,12 +125,41 @@ def insert_item(conn: sqlite3.Connection, item: dict, paragraphs: list[dict]) ->
     cols = ",".join(row)
     with tx(conn):
         conn.execute(f"INSERT INTO items ({cols}) VALUES ({','.join('?' * len(row))})", tuple(row.values()))
-        conn.executemany(
-            "INSERT INTO paragraphs (item_id, pid, idx, kind, text) VALUES (?,?,?,?,?)",
-            [(iid, p["pid"], p["idx"], p["kind"], p["text"]) for p in paragraphs])
-        conn.execute("INSERT INTO items_fts (item_id, title, content_text) VALUES (?,?,?)",
-                     (iid, row["title"], row.get("content_text") or row.get("summary") or ""))
+        _insert_text(conn, iid, paragraphs)
     return iid
+
+
+def update_item_content(conn: sqlite3.Connection, item_id: str, fields: dict, paragraphs: list[dict]) -> None:
+    """Replace an item's extracted content, paragraphs and search row in one transaction."""
+    row = {**fields, "updated_at": now_iso()}
+    row["meta_json"] = json.dumps(row.pop("meta", {}) or {}, sort_keys=True)
+    with tx(conn):
+        conn.execute(f"UPDATE items SET {','.join(f'{c}=?' for c in row)} WHERE id = ?", (*row.values(), item_id))
+        conn.execute("DELETE FROM paragraphs WHERE item_id = ?", (item_id,))
+        conn.execute("DELETE FROM items_fts WHERE item_id = ?", (item_id,))
+        _insert_text(conn, item_id, paragraphs)
+
+
+def _insert_text(conn: sqlite3.Connection, item_id: str, paragraphs: list[dict]) -> None:
+    conn.executemany(
+        "INSERT INTO paragraphs (item_id, pid, idx, kind, text) VALUES (?,?,?,?,?)",
+        [(item_id, p["pid"], p["idx"], p["kind"], p["text"]) for p in paragraphs])
+    conn.execute("""INSERT INTO items_fts (item_id, title, content_text)
+                    SELECT id, title, COALESCE(content_text, summary, '') FROM items WHERE id = ?""", (item_id,))
+
+
+def items_with_raw(conn: sqlite3.Connection, slugs: list[str] | None = None) -> list[sqlite3.Row]:
+    """Items whose original HTML is archived, with their source's slug, adapter and config."""
+    q = """SELECT i.*, s.slug, s.adapter, s.config_json FROM items i JOIN sources s ON s.id = i.source_id
+           WHERE i.deleted_at IS NULL AND i.raw_blob_key IS NOT NULL"""
+    if slugs:
+        q += f" AND s.slug IN ({','.join('?' * len(slugs))})"
+    return conn.execute(q + " ORDER BY s.slug, i.published_at DESC", tuple(slugs or ())).fetchall()
+
+
+def has_highlights(conn: sqlite3.Connection, item_id: str) -> bool:
+    return conn.execute("SELECT 1 FROM highlights WHERE item_id = ? AND deleted_at IS NULL LIMIT 1",
+                        (item_id,)).fetchone() is not None
 
 
 def get_http_cache(conn: sqlite3.Connection, url: str) -> sqlite3.Row | None:

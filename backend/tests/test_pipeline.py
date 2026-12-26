@@ -128,11 +128,112 @@ def test_not_modified_feed_is_cheap(pipeline, conn, net):
     assert r.not_modified and r.added == 0
 
 
+def test_failed_article_is_retried_even_if_the_feed_is_unchanged(pipeline, conn, net):
+    def feed(url, headers):
+        if headers.get("If-None-Match") == '"v1"':
+            return Response(url, 304, b"", {})
+        return Response(url, 200, rss(posts(1)).encode(), {"etag": '"v1"'})
+    net.routes[FEED] = feed
+    net.routes["https://blog.test/p0"] = (500, "flaky")
+    add_source(conn, "blog", FEED)
+    [r] = pipeline.run(force=True)
+    assert r.failed == 1
+
+    serve_articles(net, posts(1))
+    [r] = pipeline.run(force=True)
+    assert not r.not_modified and r.added == 1
+    [r] = pipeline.run(force=True)
+    assert r.not_modified                                    # all stored: now 304 is fine
+
+
+def test_posts_over_the_per_run_cap_are_not_lost_to_a_304(pipeline, conn, net):
+    current = {"items": posts(1), "etag": '"v1"'}
+
+    def feed(url, headers):
+        if headers.get("If-None-Match") == current["etag"]:
+            return Response(url, 304, b"", {})
+        return Response(url, 200, rss(current["items"]).encode(), {"etag": current["etag"]})
+    net.routes[FEED] = feed
+    serve_articles(net, posts(26))
+    add_source(conn, "blog", FEED)
+    pipeline.run(force=True)
+    current.update(items=posts(26), etag='"v2"')
+    assert [pipeline.run(force=True)[0].added for _ in range(2)] == [20, 5]
+
+
+def test_summary_holding_the_whole_post_is_not_a_length_check(pipeline, conn, net):
+    # Simon Willison, Marc Brooker, Hamel Husain: <description> carries the full article.
+    whole = " ".join(SENTENCES * 5)
+    net.routes[FEED] = rss([{"title": "Page ok", "link": "https://blog.test/a", "summary": whole},
+                            {"title": "Page is a teaser", "link": "https://blog.test/b", "summary": whole}])
+    net.routes["https://blog.test/a"] = article_html("A")
+    net.routes["https://blog.test/b"] = teaser_html("B")
+    add_source(conn, "blog", FEED)
+    pipeline.run(force=True)
+    by_title = {r["title"]: r for r in items(conn)}
+    assert by_title["Page ok"]["content_source"] == "extracted"
+    assert by_title["Page ok"]["summary"] == SENTENCES[0]     # the page's description, not the whole post
+    assert by_title["Page is a teaser"]["content_source"] == "feed"
+
+
+def test_category_page_uses_the_articles_own_title(pipeline, conn, net):
+    # Discord and Stripe link text: "Engineering & Developers <title>", "2026.12.15 <title>".
+    net.routes["https://site.test/eng"] = '<a href="/blog/x"><span>2026.12.15</span> Mirroring</a>'
+    net.routes["https://site.test/blog/x"] = article_html("Mirroring")
+    add_source(conn, "cat", "https://site.test/eng", adapter="category_page",
+               config={"link_pattern": r"^https://site\.test/blog/.+$"})
+    pipeline.run(force=True)
+    assert [r["title"] for r in items(conn)] == ["Mirroring"]
+
+
+def _downgrade(conn):
+    """Make every item look like one the old validator rejected."""
+    with db.tx(conn):
+        conn.execute("""UPDATE items SET content_html=NULL, content_text=NULL, word_count=0,
+                        content_source='summary_only', extraction_status='summary_not_found'""")
+        conn.execute("DELETE FROM paragraphs")
+        conn.execute("DELETE FROM items_fts")
+
+
+def test_reextract_repairs_items_from_archived_html_without_network(pipeline, conn, net):
+    net.routes[FEED] = rss(posts(1))
+    serve_articles(net, posts(1))
+    add_source(conn, "blog", FEED)
+    pipeline.run(force=True)
+    [before] = items(conn)
+    pids = [r["pid"] for r in conn.execute("SELECT pid FROM paragraphs ORDER BY idx")]
+    _downgrade(conn)
+    n_calls = len(net.calls)
+
+    assert pipeline.reextract() == {"blog": {"extracted": 1}}
+    [after] = items(conn)
+    assert len(net.calls) == n_calls
+    assert after["id"] == before["id"] and after["content_html"] == before["content_html"]
+    assert [r["pid"] for r in conn.execute("SELECT pid FROM paragraphs ORDER BY idx")] == pids
+    assert len(conn.execute("SELECT 1 FROM items_fts WHERE items_fts MATCH 'fsync'").fetchall()) == 1
+
+
+def test_reextract_never_replaces_content_with_worse_or_breaks_highlights(pipeline, conn, net):
+    full = "".join(f"<p>{s} {s} {s}</p>" for s in SENTENCES * 3)
+    net.routes[FEED] = rss([{"title": "Feed body", "link": "https://blog.test/a", "content": full},
+                            {"title": "Highlighted", "link": "https://blog.test/p0"}])
+    net.routes["https://blog.test/a"] = teaser_html("A")
+    net.routes["https://blog.test/p0"] = article_html("Highlighted")
+    add_source(conn, "blog", FEED)
+    pipeline.run(force=True)
+    before = {r["title"]: dict(r) for r in items(conn)}
+    hid = before["Highlighted"]["id"]
+    conn.execute("INSERT INTO highlights VALUES ('h1', ?, 'p1-x', 0, 4, 'Raft', NULL, '', '', NULL)", (hid,))
+
+    assert pipeline.reextract() == {"blog": {"kept_better_content": 1, "kept_has_highlights": 1}}
+    assert {r["title"]: dict(r) for r in items(conn)} == before
+
+
 def test_category_page_source_and_follow_link(pipeline, conn, net):
     net.routes["https://site.test/category/eng"] = (
         '<a href="/blog/deep-dive">Deep dive</a><a href="/about">About</a>')
     net.routes["https://site.test/blog/deep-dive"] = (
-        teaser_html("Teaser") + '<a href="https://site.test/analyses/full-report">Full analysis</a>')
+        teaser_html("Deep dive") + '<a href="https://site.test/analyses/full-report">Full analysis</a>')
     net.routes["https://site.test/analyses/full-report"] = article_html("Full report")
     add_source(conn, "cat", "https://site.test/category/eng", adapter="category_page",
                config={"link_pattern": r"^https://site\.test/blog/[a-z0-9-]+$",
