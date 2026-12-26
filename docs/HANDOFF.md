@@ -24,7 +24,7 @@ Still open:
 
 1. ~~**Live run.**~~ Done, see above.
 2. ~~**Push**~~ to `github.com/Seanxiaao/tech-reader`: done. Ask Ye about adding an MIT LICENSE.
-3. **M1 weekend 2:** FastAPI API and a React + Vite + TypeScript web reader. Design and build order: `docs/DESIGN-M1-WEB.md`. Step 1 (images, math, lists, text rule) is done.
+3. **M1 weekend 2:** FastAPI API and a React + Vite + TypeScript web reader. Design and build order: `docs/DESIGN-M1-WEB.md`. Steps 1 (images, math, lists, text rule) and 2 (API) are done; step 3, the web UI, is next.
 4. **M1 weekend 3:** CDK deploy (see CLAUDE.md), then re-run all sources from EC2, because the server's IP may be treated differently from a home connection.
 
 ## Working agreements with Ye

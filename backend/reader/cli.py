@@ -7,7 +7,8 @@
   reader reextract [--source SLUG]    redo extraction from archived HTML, no network
   reader images                       download article images that are still missing
   reader worker [--tick SECONDS]      loop forever, running sources when they are due
-  reader import URL                   manual import of one article
+  reader import URL                   manual import of one article (or an arXiv ID)
+  reader serve [--port N]             the API and web reader, on this computer only by default
   reader stats                        item counts by source and extraction status
 """
 from __future__ import annotations
@@ -63,6 +64,10 @@ def main(argv: list[str] | None = None) -> int:
     imp = sub.add_parser("import")
     imp.add_argument("url")
 
+    srv = sub.add_parser("serve")
+    srv.add_argument("--host", default="127.0.0.1")
+    srv.add_argument("--port", type=int, default=8000)
+
     sub.add_parser("stats")
     args = p.parse_args(argv)
 
@@ -70,6 +75,13 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.cmd == "sources" and args.action == "import-opml":
         print(yaml.safe_dump(sources.from_opml(args.file.read_text()), sort_keys=False, allow_unicode=True))
+        return 0
+
+    if args.cmd == "serve":
+        import uvicorn
+
+        from reader.api import create_app
+        uvicorn.run(create_app(settings), host=args.host, port=args.port)
         return 0
 
     pipeline, conn = build(settings)

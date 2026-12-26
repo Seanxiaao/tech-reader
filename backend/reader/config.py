@@ -15,6 +15,12 @@ class Settings:
     max_retries: int = 3                 # F-8: exponential backoff, at most 3 tries
     first_run_limit: int = 10            # F-6: a new source only brings in its 10 newest posts
     max_new_per_run: int = 20            # cap article fetches per source per run
+    # "Finished" (PRD 16.5), computed from raw read_tick events at query time
+    finished_scroll_blog: float = 0.9
+    finished_scroll_paper: float = 0.8
+    finished_time_share: float = 0.3     # of the estimated reading time
+    finished_min_seconds: float = 30.0
+    allowed_hosts: tuple[str, ...] = ()  # names the API answers to, besides localhost
     default_fetch_interval_min: int = 120  # F-1: every 2 hours unless the source says otherwise
 
     @property
@@ -32,5 +38,7 @@ class Settings:
             user_agent=os.environ.get(
                 "READER_USER_AGENT",
                 "PersonalTechReader/0.1 (single-user RSS reader; contact via GitHub)"),
+            allowed_hosts=tuple(h.strip().lower() for h in os.environ.get("READER_ALLOWED_HOSTS", "").split(",")
+                                if h.strip()),
             request_gap_seconds=float(os.environ.get("READER_REQUEST_GAP_SECONDS", "2.0")),
         )

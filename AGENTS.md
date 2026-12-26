@@ -29,6 +29,7 @@ M1 = all P0 requirements in the PRD. P1 (PWA install, Obsidian export, paper cha
 - **Text rule:** a paragraph's `text` is exactly the textContent of its HTML, so highlight offsets match the browser. Whitespace is collapsed in the HTML itself (`normalize.py`).
 - **Images:** downloaded into the BlobStore after the article is stored (`images` table). `content_html` keeps the original address, which is the fallback when a download fails.
 - **Not in M1** (decided 2026-12-25): PDF support, editing sources in the UI, tag filter, conference and classics views.
+- **API safety:** no login, so `reader/api` refuses unknown Host names, cross-site Origins and non-JSON writes. Behind Tailscale, set `READER_ALLOWED_HOSTS`. Logic lives in `reader/service.py`, not in the routes.
 - **Sync-ready schema:** UUID keys, `updated_at` and `deleted_at` (soft delete) on every table; `events` is append-only. Phase 2 adds SwiftUI macOS + iOS apps that sync by `updated_at`.
 - **"Finished" is computed** at query time from raw read_tick events (blog: scroll >= 90%, paper: >= 80% of body, active time >= 30% of estimate, min 30 s, or manual). Store raw signals, not the verdict.
 - **API is action-shaped** (highlight paragraph, archive item, ...). Phase 3 may expose these as tools to a voice agent.
@@ -43,13 +44,14 @@ cd backend && pip install -e ".[dev]"
 python -m pytest -q                      # must pass before every commit
 export READER_DATA_DIR=~/.tech-reader/data
 reader sources sync && reader ingest --force && reader stats
+reader serve                             # API on http://127.0.0.1:8000 (web UI comes next)
 reader images                            # download article images still missing (ingest does this too)
 reader reextract                         # after changing extraction rules: redo from archived HTML, no network
 ```
 
 ## Immediate next step
 
-The first live run is done (results in `docs/HANDOFF.md`). Next is M1 weekend 2, following `docs/DESIGN-M1-WEB.md` (step 1 is done). When a source later shows `summary_only`, `too_short`, `shorter_than_expected` or a failed discover, inspect the archived raw HTML, then fix it in `config/sources.yaml` (selector / link_pattern / filter) or in the extractor, and add a test that reproduces it.
+The first live run is done (results in `docs/HANDOFF.md`). Next is M1 weekend 2, following `docs/DESIGN-M1-WEB.md` (steps 1 and 2, content and API, are done). When a source later shows `summary_only`, `too_short`, `shorter_than_expected` or a failed discover, inspect the archived raw HTML, then fix it in `config/sources.yaml` (selector / link_pattern / filter) or in the extractor, and add a test that reproduces it.
 
 ## Parallel worktrees (Orca)
 

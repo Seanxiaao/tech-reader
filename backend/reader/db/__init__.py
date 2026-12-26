@@ -20,10 +20,19 @@ def new_id() -> str:
 
 def connect(path: Path) -> sqlite3.Connection:
     path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(path, isolation_level=None)   # autocommit; use `with tx(conn)` for transactions
+    conn = open_connection(path)
+    init_schema(conn)
+    return conn
+
+
+def open_connection(path: Path) -> sqlite3.Connection:
+    """Connect to a database whose schema exists. The API opens one of these per request."""
+    # autocommit; use `with tx(conn)` for transactions. The worker and the API write to the same
+    # file, so wait for each other's locks. FastAPI may use a request's connection from two threads,
+    # one after the other.
+    conn = sqlite3.connect(path, isolation_level=None, timeout=15, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
-    init_schema(conn)
     return conn
 
 
@@ -38,7 +47,7 @@ class tx:
         self.conn = conn
 
     def __enter__(self) -> sqlite3.Connection:
-        self.conn.execute("BEGIN")
+        self.conn.execute("BEGIN IMMEDIATE")
         return self.conn
 
     def __exit__(self, exc_type, *_: Any) -> None:

@@ -75,6 +75,20 @@ def page_meta(html: str) -> PageMeta:
     )
 
 
+def arxiv_meta(html: str) -> PageMeta:
+    """Citation tags of an arxiv.org/abs page."""
+    soup = BeautifulSoup(html, "lxml")
+
+    def all_of(name: str) -> list[str]:
+        return [t["content"].strip() for t in soup.find_all("meta", attrs={"name": name}) if t.get("content")]
+
+    authors = [" ".join(reversed(a.split(", ", 1))) for a in all_of("citation_author")]   # "Vaswani, Ashish"
+    return PageMeta(title=next(iter(all_of("citation_title")), None),
+                    description=next(iter(all_of("citation_abstract")), None),
+                    published_at=next((d.replace("/", "-") for d in all_of("citation_date")), None),
+                    author=", ".join(authors) or None)
+
+
 def extract(html: str, url: str, *, summary: str | None = None, selector: str | None = None) -> Extraction:
     attempts: dict[str, str] = {}
     marks = Placeholders(url)

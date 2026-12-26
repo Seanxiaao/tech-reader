@@ -14,6 +14,7 @@ from reader import db
 from reader.config import Settings
 
 
+MAX_CRAWL_DELAY = 30.0
 ACCEPT_PAGE = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
 ACCEPT_IMAGE = "image/avif,image/webp,image/*,*/*;q=0.5"
 
@@ -129,10 +130,16 @@ class Fetcher:
     def _wait_turn(self, url: str) -> None:
         host = urlsplit(url).netloc
         if host in self._last:
-            wait = self.settings.request_gap_seconds - (self.clock() - self._last[host])
+            wait = self._gap(host) - (self.clock() - self._last[host])
             if wait > 0:
                 self.sleep(wait)
         self._last[host] = self.clock()
+
+    def _gap(self, host: str) -> float:
+        """At least the configured gap; longer if robots.txt asks for it (arXiv: 15 s)."""
+        rp = self._robots.get(host)
+        asked = rp.crawl_delay(self.settings.user_agent) if rp else None
+        return max(self.settings.request_gap_seconds, min(float(asked or 0), MAX_CRAWL_DELAY))
 
     def _allowed(self, url: str) -> bool:
         parts = urlsplit(url)

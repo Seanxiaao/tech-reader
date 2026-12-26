@@ -1,0 +1,197 @@
+"""HTTP API over reader.service. Runs on this computer (or a private network) without a login,
+so it must not be usable by other websites open in the same browser: see `_guard`."""
+import sqlite3
+import threading
+import time
+from typing import Annotated, Callable, Iterator, Literal
+from urllib.parse import urlsplit
+
+from fastapi import APIRouter, BackgroundTasks, Depends, FastAPI, HTTPException, Query, Request, Response
+from fastapi.responses import JSONResponse
+from pydantic import AwareDatetime, BaseModel, Field
+
+from reader import db, service
+from reader.blobstore import LocalBlobStore
+from reader.config import Settings
+from reader.ingest.fetch import Fetcher, FetchError, Transport
+from reader.ingest.images import download_images
+from reader.ingest.pipeline import Pipeline, arxiv_id
+
+# Articles are other people's HTML. It is cleaned when stored; this is the second line of defence.
+# Inline styles are needed by KaTeX, remote images by articles whose download failed.
+CSP = ("default-src 'self'; img-src 'self' data: https: http:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; "
+       "object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+
+
+class HighlightIn(BaseModel):
+    paragraph_id: str
+    start: int = Field(ge=0)
+    end: int = Field(gt=0)
+    text: str = Field(min_length=1)
+    note: str | None = Field(None, max_length=20_000)
+
+
+class NoteIn(BaseModel):
+    note: str | None = Field(max_length=20_000)
+
+
+class ImportIn(BaseModel):
+    url: str | None = None
+    arxiv_id: str | None = None
+
+
+class EventIn(BaseModel):
+    id: str = Field(min_length=8, max_length=64)
+    item_id: str
+    type: Literal[service.CLIENT_EVENTS]
+    ts: AwareDatetime
+    value: dict[str, float] = {}
+
+
+class EventsIn(BaseModel):
+    events: list[EventIn] = Field(max_length=500)
+    device: str | None = Field(None, max_length=100)
+
+
+def create_app(settings: Settings, transport: Transport | None = None,
+               sleep: Callable[[float], None] = time.sleep) -> FastAPI:
+    """`transport` and `sleep` replace the network and the waiting in tests."""
+    db.connect(settings.db_path).close()                     # creates the schema if needed
+    blobs = LocalBlobStore(settings.blob_dir)
+    importing = threading.Lock()                             # one import at a time keeps fetching polite
+    fetching_images = threading.Lock()
+
+    def connection() -> Iterator[sqlite3.Connection]:
+        conn = db.open_connection(settings.db_path)
+        try:
+            yield conn
+        finally:
+            conn.close()
+
+    Conn = Annotated[sqlite3.Connection, Depends(connection)]
+    api = APIRouter(prefix="/api")
+
+    # ---------- reading ----------
+
+    @api.get("/items")
+    def list_items(conn: Conn, state: Literal[service.STATES] | None = None, source: str | None = None,
+                   tier: str | None = None, lang: str | None = None, starred: bool | None = None,
+                   cursor: str | None = None, limit: Annotated[int, Query(ge=1, le=200)] = 50) -> dict:
+        return service.list_items(conn, settings, state=state, source=source, tier=tier, lang=lang,
+                                  starred=starred, cursor=cursor, limit=limit)
+
+    @api.get("/counts")
+    def counts(conn: Conn) -> dict:
+        return service.counts(conn, settings)
+
+    @api.get("/items/{item_id}")
+    def get_item(conn: Conn, item_id: str) -> dict:
+        return service.get_item(conn, settings, item_id)
+
+    @api.get("/sources")
+    def sources(conn: Conn) -> list[dict]:
+        return service.list_sources(conn)
+
+    @api.get("/search")
+    def search(conn: Conn, q: Annotated[str, Query(max_length=200)],
+               limit: Annotated[int, Query(ge=1, le=200)] = 50) -> dict:
+        return service.search(conn, settings, q, limit)
+
+    @api.get("/images/{image_id}")
+    def image(conn: Conn, image_id: str) -> Response:
+        row = service.get_image(conn, image_id)
+        return Response(blobs.get(row["blob_key"]), media_type=row["content_type"], headers={
+            "Cache-Control": "private, max-age=31536000, immutable",
+            "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox"})   # SVG can hold scripts
+
+    # ---------- actions ----------
+
+    @api.post("/items/{item_id}/highlights", status_code=201)
+    def add_highlight(conn: Conn, item_id: str, body: HighlightIn) -> dict:
+        return service.add_highlight(conn, item_id, **body.model_dump())
+
+    @api.post("/items/{item_id}/{action}")
+    def act(conn: Conn, item_id: str, action: Literal[service.ACTIONS]) -> dict:
+        return service.act(conn, settings, item_id, action)
+
+    @api.post("/highlights/{highlight_id}/edit-note")
+    def edit_note(conn: Conn, highlight_id: str, body: NoteIn) -> dict:
+        return service.edit_note(conn, highlight_id, body.note)
+
+    @api.post("/highlights/{highlight_id}/delete", status_code=204)
+    def delete_highlight(conn: Conn, highlight_id: str) -> None:
+        service.delete_highlight(conn, highlight_id)
+
+    @api.post("/events")
+    def events(conn: Conn, body: EventsIn) -> dict:
+        return {"added": service.add_events(conn, [{**e.model_dump(), "device": body.device} for e in body.events])}
+
+    @api.post("/import")
+    def import_article(conn: Conn, body: ImportIn, later: BackgroundTasks) -> dict:
+        """Slow: it fetches the page politely before answering. Images follow in the background."""
+        target = (body.url or body.arxiv_id or "").strip()
+        if bool(body.url) == bool(body.arxiv_id):
+            raise service.Invalid("give either url or arxiv_id")
+        if body.arxiv_id and not arxiv_id(target):
+            raise service.Invalid("not an arXiv ID; it looks like 2305.20050")
+        if body.url and (urlsplit(target).scheme not in ("http", "https") or not urlsplit(target).hostname):
+            raise service.Invalid("not a web address")
+        with importing:
+            try:
+                pipeline = Pipeline(settings, conn, Fetcher(settings, conn, transport, sleep), blobs)
+                status, item_id = pipeline.import_url(target)
+            except FetchError as e:
+                raise HTTPException(502, f"could not fetch the page: {e}") from e
+        later.add_task(fetch_images)
+        return {"status": status, "item": service.get_summary(conn, settings, item_id)}
+
+    def fetch_images() -> None:
+        conn = db.open_connection(settings.db_path)
+        try:
+            with fetching_images:
+                download_images(conn, Fetcher(settings, conn, transport, sleep), blobs)
+        finally:
+            conn.close()
+
+    # ---------- app ----------
+
+    app = FastAPI(title="Tech reader", docs_url=None, redoc_url=None, openapi_url="/api/openapi.json")
+    app.include_router(api)
+
+    @app.exception_handler(service.NotFound)
+    def not_found(_: Request, e: service.NotFound) -> JSONResponse:
+        return JSONResponse({"detail": str(e)}, 404)
+
+    @app.exception_handler(service.Invalid)
+    def invalid(_: Request, e: service.Invalid) -> JSONResponse:
+        return JSONResponse({"detail": str(e)}, 422)
+
+    @app.middleware("http")
+    async def guard(request: Request, call_next):
+        problem = _guard(request, settings)
+        response = JSONResponse({"detail": problem}, 403) if problem else await call_next(request)
+        response.headers.setdefault("Content-Security-Policy", CSP)
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Referrer-Policy"] = "same-origin"
+        return response
+
+    return app
+
+
+def _guard(request: Request, settings: Settings) -> str | None:
+    """Why a request is refused, or None.
+
+    Host: another site can point its own name at 127.0.0.1 (DNS rebinding), but then that name
+    is in the Host header. Origin and JSON: another site can send forms here, but not without its
+    own Origin, nor as JSON without a CORS permission that we never give.
+    """
+    host = request.headers.get("host", "").lower()
+    if (urlsplit(f"//{host}").hostname or "") not in {"localhost", "127.0.0.1", "::1", *settings.allowed_hosts}:
+        return "unknown host; add it to READER_ALLOWED_HOSTS"
+    if request.method not in ("GET", "HEAD"):
+        origin = request.headers.get("origin")
+        if origin and urlsplit(origin).netloc.lower() != host:
+            return "cross-site request"
+        if request.headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
+            return "writes must be sent as application/json"
+    return None

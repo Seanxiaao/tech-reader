@@ -48,3 +48,12 @@ def test_conditional_get_sends_validators_and_handles_304(pipeline, net):
     assert not pipeline.fetcher.get("https://x.test/feed", conditional=True).not_modified   # not committed yet
     pipeline.fetcher.commit_validators()
     assert pipeline.fetcher.get("https://x.test/feed", conditional=True).not_modified
+
+
+def test_crawl_delay_in_robots_txt_is_respected(pipeline, net, sleeps):
+    # arXiv asks for 15 s between requests.
+    net.routes["https://arxiv.test/robots.txt"] = "User-agent: *\nCrawl-delay: 15\nAllow: /"
+    for n in "ab":
+        net.routes[f"https://arxiv.test/{n}"] = "x"
+        pipeline.fetcher.get(f"https://arxiv.test/{n}")
+    assert sleeps == [15.0, 15.0]

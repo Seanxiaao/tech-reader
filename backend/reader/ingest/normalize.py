@@ -271,5 +271,13 @@ def _wrap(run: list, tag: str):
         yield el
 
 
+_CJK = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af]")
+WORDS_PER_MINUTE = 230
+CJK_CHARS_PER_MINUTE = 400
+
+
 def word_count(text: str) -> int:
-    return len(re.findall(r"\w+", text))
+    """Words, with Chinese and Japanese characters converted to the number of English words
+    that take as long to read. So word_count / WORDS_PER_MINUTE works for any language."""
+    cjk = len(_CJK.findall(text))
+    return len(re.findall(r"\w+", _CJK.sub(" ", text))) + round(cjk * WORDS_PER_MINUTE / CJK_CHARS_PER_MINUTE)
