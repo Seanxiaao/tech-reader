@@ -7,8 +7,8 @@ The product spec lives in the PRD (Google Doc). This repo follows its milestones
 | Milestone | Scope | Status |
 |---|---|---|
 | M1 weekend 1 | Ingestion core: sources, adapters, polite fetching, full-text extraction + validation, paragraph ids, dedupe | ✅ |
-| M1 weekend 2 | FastAPI + React reader: inbox, reading view, highlights, read events, search, manual import | in progress |
-| M1 weekend 3 | AWS deploy: CDK (EC2 + IAM role + SSM), Docker, Tailscale, snapshots | |
+| M1 weekend 2 | FastAPI + React reader: inbox, reading view, highlights, read events, search, manual import | ✅ |
+| M1 weekend 3 | AWS deploy: CDK (EC2 + IAM role + SSM), Docker, Tailscale, snapshots | next |
 
 ## Layout
 

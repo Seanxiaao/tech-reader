@@ -17,13 +17,17 @@ export interface Route {
   tier: string;
   lang: string;
   item: string;
+  /** A search replaces the view while it is not empty. */
+  q: string;
+  /** Highlight to scroll to in the open item. */
+  mark: string;
 }
 
 function parse(): Route {
   const q = new URLSearchParams(location.search);
   const view = VIEWS.find((v) => v.id === q.get("view"))?.id ?? "inbox";
   const get = (k: string) => q.get(k) ?? "";
-  return { view, source: get("source"), tier: get("tier"), lang: get("lang"), item: get("item") };
+  return { view, source: get("source"), tier: get("tier"), lang: get("lang"), item: get("item"), q: get("q"), mark: get("mark") };
 }
 
 function href(r: Route): string {
@@ -40,7 +44,7 @@ export function useRoute() {
     return () => removeEventListener("popstate", back);
   }, []);
   const go = useCallback((change: Partial<Route>, replace = false) => {
-    const next = { ...parse(), ...change };
+    const next = { ...parse(), mark: "", ...change };
     history[replace ? "replaceState" : "pushState"](null, "", href(next));
     setRoute(next);
   }, []);

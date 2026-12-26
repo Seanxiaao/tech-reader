@@ -8,6 +8,7 @@ export function useKeys(keys: Record<string, (() => void) | undefined>) {
     const onKey = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey || e.isComposing || e.defaultPrevented) return;
       const el = e.target as HTMLElement;
+      if (document.querySelector("dialog[open]")) return;
       if (el.closest("input, textarea, select, [contenteditable]")) return;
       if (e.key === "Enter" && el.closest("a, button")) return; // the focused control handles it
       const run = latest.current[e.key];

@@ -17,7 +17,7 @@ from reader.ingest.fetch import Fetcher  # noqa: E402
 from reader.ingest.pipeline import Pipeline  # noqa: E402
 
 SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="100"><rect width="300" height="100" fill="teal"/></svg>'
-RICH = f"""<h2>Details</h2><p>Energy is $E = mc^2$ here, and see <a href="/raft">Raft</a>.</p>
+RICH = f"""<h2>Details</h2><p>Energy is $E = mc^2$ here 😀, and see <a href="/raft">Raft</a>.</p>
 <p>$$\\sum_{{i=1}}^n x_i$$</p><ol start="3"><li>third</li><li>fourth<ul><li>nested</li></ul></li></ol>
 <figure><img src="/pic.svg"><figcaption>A teal box</figcaption></figure><p>{paragraph(2)}</p>"""
 
@@ -35,6 +35,7 @@ def main(port: int) -> None:
                 rich = article_html(p["title"], 12, extra_body=RICH).replace("</head>", '<script src="katex.js"></script></head>')
                 net.routes[p["link"]] = rich if i == 0 else article_html(p["title"])
             net.routes[f"https://{slug}.test/pic.svg"] = SVG
+        net.routes["https://extra.test/new"] = article_html("Imported by hand")
         Pipeline(settings, conn, Fetcher(settings, conn, net, sleep=lambda s: None), LocalBlobStore(settings.blob_dir)).run()
         uvicorn.run(create_app(settings, transport=net, sleep=lambda s: None), port=port, log_level="warning")
 

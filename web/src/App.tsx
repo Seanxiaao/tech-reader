@@ -1,6 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { api, type Action, type Counts, type Item, type Source, type State } from "./api";
+import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import { api, type Action, type Counts, type HighlightHit, type Hit, type Item, type Source, type State } from "./api";
+import { log, useImpression } from "./events";
 import { details, TIERS } from "./format";
+import { Import } from "./Import";
 import { useKeys } from "./keys";
 import { Reader } from "./Reader";
 import { listParams, useRoute, VIEWS, type View } from "./route";
@@ -14,15 +16,18 @@ const DONE: Record<Action, string> = {
 /** The action that puts an item back into a state. */
 const BACK: Record<State, Action> = { inbox: "inbox", later: "later", read: "mark-read", archived: "archive" };
 
-const belongs = (item: Item, view: View) => (view === "starred" ? item.starred : item.state === view);
+const belongs = (item: Item, view: View, q: string) =>
+  !!q || (view === "starred" ? item.starred : item.state === view);
 
 export function App() {
   const [route, go] = useRoute();
-  const { items, setItems, more, loadMore, loading, error } = useItems(listParams(route).toString());
+  const { items, setItems, marks, more, loadMore, reload, loading, error } = useItems(listParams(route).toString(), route.q);
   const [selected, setSelected] = useState("");
   const [counts, setCounts] = useState<Counts>();
   const [sources, setSources] = useState<Source[]>([]);
   const [toast, setToast] = useState<Toast>();
+  const [importing, setImporting] = useState(false);
+  const search = useRef<HTMLInputElement>(null);
 
   const refreshCounts = useCallback(() => void api.counts().then(setCounts, () => {}), []);
   useEffect(() => {
@@ -55,21 +60,37 @@ export function App() {
   };
   const step = (n: number) => show(at < 0 ? items[0] : items[at + n]);
 
+  /** Take an item out of the list, moving on to its neighbour if it was the current one. */
+  const drop = (id: string) => {
+    const index = items.findIndex((i) => i.id === id);
+    if (index < 0) return;
+    const next = items[index + 1] ?? items[index - 1];
+    setItems((all) => all.filter((i) => i.id !== id));
+    if (current !== id) return;
+    if (next) show(next);
+    else if (route.item) go({ item: "" }, true);
+  };
+
+  /** Reading may have finished an article, which moves it from the inbox to "read". */
+  const latest = useRef({ route, drop }); // the answer comes after the reader has closed or moved on
+  latest.current = { route, drop };
+  const settle = async (id: string) => {
+    try {
+      const { content_html: _, highlights: __, ...now } = await api.item(id);
+      refreshCounts();
+      const { route, drop } = latest.current;
+      if (belongs(now, route.view, route.q)) setItems((all) => all.map((i) => (i.id === id ? { ...i, ...now } : i)));
+      else if (route.item !== id) drop(id);
+    } catch { /* the list is only a little out of date */ }
+  };
+
   const act = async (target: Item, action: Action) => {
     const index = items.findIndex((i) => i.id === target.id);
     try {
       const updated = await api.act(target.id, action);
       refreshCounts();
-      if (index >= 0 && !belongs(updated, route.view)) {
-        const next = items[index + 1] ?? items[index - 1];
-        setItems((all) => all.filter((i) => i.id !== target.id));
-        if (current === target.id) {
-          if (next) show(next);
-          else if (route.item) go({ item: "" }, true);
-        }
-      } else {
-        setItems((all) => all.map((i) => (i.id === target.id ? updated : i)));
-      }
+      if (!belongs(updated, route.view, route.q)) drop(target.id);
+      else setItems((all) => all.map((i) => (i.id === target.id ? { ...i, ...updated } : i)));
       const starring = action === "star" || action === "unstar";
       setToast({
         text: `${DONE[action]}：${target.title}`,
@@ -100,43 +121,66 @@ export function App() {
     j: () => step(1),
     k: () => step(-1),
     Enter: route.item ? undefined : () => item && go({ item: item.id }),
-    Escape: route.item ? () => go({ item: "" }) : undefined,
+    Escape: () => {
+      const selection = getSelection();
+      if (route.item && selection && !selection.isCollapsed) selection.removeAllRanges();
+      else if (route.item) go({ item: "" });
+      else if (route.q) go({ q: "" });
+    },
+    "/": () => search.current?.select(),
     e: press("archive", "inbox", (i) => i.state === "archived"),
     l: press("later", "inbox", (i) => i.state === "later"),
     m: press("mark-read", "inbox", (i) => i.state === "read"),
     s: press("star", "unstar", (i) => i.starred),
-    o: () => item && window.open(item.url, "_blank", "noopener,noreferrer"),
+    o: () => {
+      if (!item) return;
+      log(item.id, "open_original");
+      window.open(item.url, "_blank", "noopener,noreferrer");
+    },
   });
 
   const tiers = [...new Set(sources.map((s) => s.tier))];
   return (
     <div className="app">
-      <aside>
+      <aside className="side">
+        <SearchBox input={search} q={route.q} onSearch={(q) => go({ q, item: "" }, !!route.q)} />
         <nav>
           {VIEWS.map((v) => (
-            <button key={v.id} aria-current={route.view === v.id || undefined}
-              onClick={() => go({ view: v.id, item: "" })}>
+            <button key={v.id} aria-current={(!route.q && route.view === v.id) || undefined}
+              onClick={() => go({ view: v.id, item: "", q: "" })}>
               {v.name}<span className="count">{counts?.[v.id] || ""}</span>
             </button>
           ))}
         </nav>
+        <button className="import" onClick={() => setImporting(true)}>+ 导入文章</button>
         <div className="filters">
-          <Filter name="来源" value={route.source} onChange={(source) => go({ source, item: "" })}
+          <Filter name="来源" value={route.source} onChange={(source) => go({ source, item: "", q: "" })}
             options={sources.map((s) => [s.slug, s.name])} />
-          <Filter name="层级" value={route.tier} onChange={(tier) => go({ tier, item: "" })}
+          <Filter name="层级" value={route.tier} onChange={(tier) => go({ tier, item: "", q: "" })}
             options={tiers.map((t) => [t, TIERS[t] ?? t])} />
-          <Filter name="语言" value={route.lang} onChange={(lang) => go({ lang, item: "" })}
+          <Filter name="语言" value={route.lang} onChange={(lang) => go({ lang, item: "", q: "" })}
             options={[["en", "英文"], ["zh", "中文"]]} />
         </div>
         <dl className="help">
           {[["j k", "下一条 / 上一条"], ["Enter", "打开"], ["Esc", "返回列表"], ["e", "归档"], ["l", "稍后读"],
-            ["m", "已读"], ["s", "收藏"], ["o", "打开原文"]].map(([k, name]) => (
+            ["m", "已读"], ["s", "收藏"], ["o", "打开原文"],
+            ["h", "高亮选中的文字"], ["n", "高亮并写笔记"], ["/", "搜索"]].map(([k, name]) => (
             <div key={k}><dt>{k!.split(" ").map((x) => <kbd key={x}>{x}</kbd>)}</dt><dd>{name}</dd></div>
           ))}
         </dl>
       </aside>
       <main>
         <section className="list" inert={!!route.item} aria-label="文章列表">
+          {!!marks.length && (
+            <div className="marks">
+              <h2>高亮和笔记</h2>
+              {marks.map((m) => (
+                <button key={m.id} onClick={() => go({ item: m.item_id, mark: m.id })}>
+                  <q>{m.text}</q>{m.note && <span>{m.note}</span>}<span className="meta">{m.title}</span>
+                </button>
+              ))}
+            </div>
+          )}
           <ul>
             {items.map((i) => (
               <Row key={i.id} item={i} selected={i.id === current} onOpen={() => go({ item: i.id })} />
@@ -146,12 +190,25 @@ export function App() {
           {!error && loading && !items.length && <p className="empty">加载中…</p>}
           {!error && !loading && !more && (
             <p className="empty">
-              {items.length ? "没有更多了" : route.view === "inbox" ? "今天看完了" : "这里还没有文章"}
+              {items.length || marks.length ? "没有更多了" : route.q ? `没有找到“${route.q}”` : route.view === "inbox" ? "今天看完了" : "这里还没有文章"}
             </p>
           )}
         </section>
-        {route.item && <Reader id={route.item} listed={item} onAct={act} onClose={() => go({ item: "" })} />}
+        {route.item && (
+          <Reader id={route.item} mark={route.mark} listed={item} onAct={act} onClose={() => go({ item: "" })}
+            onLeave={(id) => void settle(id)} onError={(text) => setToast({ text })} />
+        )}
       </main>
+      {importing && (
+        <Import onClose={() => setImporting(false)} onDone={(added, status) => {
+          setImporting(false);
+          setToast({ text: `${status === "duplicate" ? "这篇已经有了" : status === "summary_only"
+            ? "已导入，但只拿到摘要" : "已导入"}：${added.title}` });
+          reload();
+          refreshCounts();
+          go({ view: status === "duplicate" ? route.view : "later", q: "", item: added.id });
+        }} />
+      )}
       <div className="toast" role="status">
         {toast && <div><span>{toast.text}</span>{toast.undo && <button onClick={toast.undo}>撤销</button>}</div>}
       </div>
@@ -159,19 +216,58 @@ export function App() {
   );
 }
 
-function Row({ item, selected, onOpen }: { item: Item; selected: boolean; onOpen: () => void }) {
+function Row({ item, selected, onOpen }: { item: Hit; selected: boolean; onOpen: () => void }) {
   const row = useRef<HTMLLIElement>(null);
   useEffect(() => {
     if (selected) row.current?.scrollIntoView({ block: "nearest" });
   }, [selected]);
+  useImpression(item.id, row);
   return (
     <li ref={row} aria-current={selected || undefined}>
       <button onClick={onOpen}>
         <span className="title">{item.starred && <span className="star" aria-label="已收藏">★ </span>}{item.title}</span>
         <span className="meta">{details(item)}</span>
-        {item.summary && <span className="blurb">{item.summary}</span>}
+        {item.snippet
+          ? <span className="blurb"><Snippet text={item.snippet} /></span>
+          : item.summary && <span className="blurb">{item.summary}</span>}
       </button>
     </li>
+  );
+}
+
+/** Matches are between \x02 and \x03. */
+function Snippet({ text }: { text: string }) {
+  return text.split("\x02").map((part, i) => {
+    const [match, rest] = i ? part.split("\x03") : ["", part];
+    return <span key={i}>{match && <mark>{match}</mark>}{rest}</span>;
+  });
+}
+
+function SearchBox({ q, input, onSearch }: { q: string; input: RefObject<HTMLInputElement | null>; onSearch: (q: string) => void }) {
+  const [text, setText] = useState(q);
+  useEffect(() => setText((t) => (t.trim() === q ? t : q)), [q]);
+  const typed = text.trim();
+  const run = useRef(onSearch);
+  run.current = onSearch;
+  useEffect(() => {
+    if (typed === q || document.activeElement !== input.current) return;
+    const timer = setTimeout(() => run.current(typed), 250);
+    return () => clearTimeout(timer);
+  }, [typed, q, input]);
+  return (
+    <input ref={input} type="search" className="search" placeholder="搜索 /" aria-label="搜索" value={text}
+      onChange={(e) => setText(e.target.value)}
+      onKeyDown={(e) => {
+        if (e.nativeEvent.isComposing) return;
+        if (e.key === "Enter") {
+          if (typed !== q) onSearch(typed);
+          e.currentTarget.blur(); // so j and k move through the results
+        } else if (e.key === "Escape") {
+          setText("");
+          if (q) onSearch("");
+          e.currentTarget.blur();
+        }
+      }} />
   );
 }
 
@@ -189,9 +285,11 @@ function Filter({ name, value, options, onChange }: {
   );
 }
 
-/** One view's items, page by page. */
-function useItems(params: string) {
-  const [items, setItems] = useState<Item[]>([]);
+/** One view's items, page by page, or everything that matches `q`. */
+function useItems(params: string, q: string) {
+  const [items, setItems] = useState<Hit[]>([]);
+  const [marks, setMarks] = useState<HighlightHit[]>([]);
+  const [version, setVersion] = useState(0);
   const [cursor, setCursor] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -201,9 +299,14 @@ function useItems(params: string) {
     const abort = (request.current = new AbortController());
     setLoading(true);
     setError("");
-    api.items(new URLSearchParams(`${params}${from ? `&cursor=${encodeURIComponent(from)}` : ""}`), abort.signal).then(
+    const answer = q
+      ? api.search(q, abort.signal).then((found) => ({ ...found, next_cursor: null }))
+      : api.items(new URLSearchParams(`${params}${from ? `&cursor=${encodeURIComponent(from)}` : ""}`), abort.signal)
+        .then((page) => ({ ...page, highlights: [] }));
+    answer.then(
       (page) => {
         if (abort.signal.aborted) return;
+        setMarks(page.highlights);
         setItems((old) => (from ? [...old, ...page.items.filter((p) => !old.some((o) => o.id === p.id))] : page.items));
         setCursor(page.next_cursor);
         setLoading(false);
@@ -213,17 +316,19 @@ function useItems(params: string) {
         setError(e.message);
         setLoading(false);
       });
-  }, [params]);
+  }, [params, q]);
 
   useEffect(() => {
     setItems([]);
+    setMarks([]);
     setCursor(null);
     load(null);
     return () => request.current?.abort();
-  }, [load]);
+  }, [load, version]);
 
   const loadMore = useCallback(() => {
     if (cursor && !loading && !error) load(cursor);
   }, [cursor, loading, error, load]);
-  return { items, setItems, more: cursor !== null, loadMore, loading, error };
+  const reload = useCallback(() => setVersion((v) => v + 1), []);
+  return { items, setItems, marks, reload, more: cursor !== null, loadMore, loading, error };
 }

@@ -104,3 +104,148 @@ test("shortcuts leave typing and browser keys alone", async ({ page }) => {
   await page.keyboard.press("j");
   await expect(selected(page)).toHaveText("Alpha post 0");
 });
+
+/** Select from the start of one text to the end of another, as a drag would. */
+async function select(page: Page, block: string, from: string, to: string) {
+  await page.evaluate(([block, from, to]) => {
+    const walk = document.createTreeWalker(document.querySelector(".content")!, NodeFilter.SHOW_TEXT);
+    const first = [...document.querySelectorAll(".content > *")].find((b) => b.textContent!.startsWith(block!))!;
+    walk.currentNode = first;
+    const find = (needle: string) => {
+      do {
+        const at = walk.currentNode instanceof Text ? walk.currentNode.data.indexOf(needle) : -1;
+        if (at >= 0) return [walk.currentNode, at] as const;
+      } while (walk.nextNode());
+      throw new Error(`not on the page: ${needle}`);
+    };
+    const [a, start] = find(from!);
+    const [b, end] = find(to!);
+    getSelection()!.setBaseAndExtent(a, start, b, end + to!.length);
+  }, [block, from, to]);
+}
+
+async function open(page: Page, title: string) {
+  await page.goto("/?source=alpha");
+  await page.getByText(title, { exact: true }).click();
+  await expect(reading(page)).toHaveText(title);
+}
+
+test("highlight, write a note, find it again, delete it", async ({ page }) => {
+  await open(page, "Alpha post 0");
+  await select(page, "Energy", "Energy", "Raft"); // across a formula, an emoji and into a link
+  await page.getByRole("button", { name: /^写笔记/ }).click();
+  await page.getByLabel("笔记", { exact: true }).fill("jkl 与质能方程比较"); // j, k and l are typed, not shortcuts
+  await page.getByLabel("笔记", { exact: true }).press("ControlOrMeta+Enter");
+  const notes = page.getByRole("complementary", { name: "高亮和笔记" });
+  await expect(notes.locator("q")).toHaveText("Energy is E = mc^2 here \u{1F600}, and see Raft");
+  await expect(notes).toContainText("jkl 与质能方程比较");
+
+  await page.reload();
+  const marks = page.locator(".content mark");
+  await expect(marks.first()).toHaveText("Energy is ");
+  await expect(marks.last()).toHaveText("Raft");
+  await expect(marks.locator(".katex")).toHaveCount(1);
+
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("/");
+  await page.keyboard.type("质能");
+  await page.locator(".marks button").click();
+  await expect(marks.first()).toBeInViewport();
+
+  await marks.first().click();
+  await page.getByRole("button", { name: "删除高亮" }).click();
+  await expect(marks).toHaveCount(0);
+  await expect(notes).toHaveCount(0);
+  await page.reload();
+  await expect(reading(page)).toBeVisible();
+  await expect(marks).toHaveCount(0);
+});
+
+test("a selection over several paragraphs becomes one highlight in each", async ({ page }) => {
+  await open(page, "Alpha post 0");
+  await select(page, "fourth", "fourth", "nested");
+  await page.keyboard.press("h");
+  await expect(page.locator(".content mark")).toHaveText(["fourth", "nested"]);
+  await select(page, "def elect", "elect", "return"); // inside coloured code, keeping the line break
+  await page.keyboard.press("h");
+  await expect(page.getByRole("complementary", { name: "高亮和笔记" }).locator("q")).toHaveText(
+    ["elect(term):\n    return", "fourth", "nested"]);
+});
+
+test("reading to the end files the article as read", async ({ page }) => {
+  await page.clock.install();
+  await open(page, "Alpha post 20");
+  const pane = page.locator(".reader");
+  for (let i = 0; i < 4; i++) {
+    await pane.press("ArrowDown"); // still there
+    await page.clock.runFor(30_000);
+  }
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".list li", { hasText: "Alpha post 20" })).toContainText(/读到 \d+%/); // not at the end yet
+
+  await page.getByText("Alpha post 20", { exact: true }).click();
+  await expect(reading(page)).toHaveText("Alpha post 20");
+  await pane.evaluate((p) => p.scrollTo(0, p.scrollHeight));
+  await page.clock.runFor(2_000);
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".list li", { hasText: "Alpha post 20" })).toHaveCount(0);
+  await expect(selected(page)).toHaveText("Alpha post 21"); // not back to the top
+  await page.getByRole("button", { name: /^已读/ }).click();
+  await expect(page.locator(".list li")).toHaveCount(1);
+});
+
+test("time away from the keyboard does not count as reading", async ({ page }) => {
+  await page.clock.install();
+  await open(page, "Alpha post 30");
+  await page.locator(".reader").evaluate((p) => p.scrollTo(0, p.scrollHeight));
+  const sent: number[] = [];
+  page.on("request", (r) => {
+    if (!r.url().endsWith("/api/events")) return;
+    for (const e of r.postDataJSON().events) if (e.type === "read_tick") sent.push(e.value.active_ms);
+  });
+  await page.clock.runFor(600_000);
+  await page.keyboard.press("Escape");
+  await expect.poll(() => sent.length).toBeGreaterThan(5);
+  const total = sent.reduce((a, b) => a + b, 0);
+  expect(total).toBeGreaterThan(50_000);
+  expect(total).toBeLessThan(70_000);
+});
+
+test("search as you type", async ({ page }) => {
+  await page.goto("/");
+  await page.keyboard.press("/");
+  await page.keyboard.type("alpha post 4");
+  await expect(page.locator(".list li").first()).toContainText("Alpha post 4");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Enter");
+  await expect(reading(page)).toContainText("Alpha post 4");
+  await page.keyboard.press("Escape");
+  await expect(page.getByLabel("搜索")).toHaveValue("alpha post 4");
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".list li")).toHaveCount(50);
+  await page.getByLabel("搜索").fill("nosuchword");
+  await expect(page.getByText("没有找到“nosuchword”")).toBeVisible();
+});
+
+test("on a phone the article gets the whole screen", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 780 });
+  await open(page, "Alpha post 0");
+  expect((await page.locator(".reader").boundingBox())?.height).toBe(780);
+  await page.getByRole("button", { name: "← 返回" }).click();
+  await expect(page.getByLabel("搜索")).toBeVisible();
+});
+
+test("import an article", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "+ 导入文章" }).click();
+  const field = page.getByLabel("网址或 arXiv ID");
+  await field.fill("not an address");
+  await field.press("Enter");
+  await expect(page.getByRole("dialog")).toContainText("请输入网址");
+  await field.fill("extra.test/new");
+  await field.press("Enter");
+  await expect(reading(page)).toHaveText("Imported by hand");
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("button", { name: /^稍后读/ })).toHaveAttribute("aria-current", "true");
+  await expect(page.locator(".list li", { hasText: "Imported by hand" })).toHaveCount(1);
+});

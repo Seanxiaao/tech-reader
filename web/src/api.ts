@@ -19,9 +19,26 @@ export interface Item {
   progress: number;
 }
 
+export interface Highlight {
+  id: string;
+  item_id: string;
+  paragraph_id: string;
+  /** Offsets count Unicode code points in the paragraph's text. */
+  start: number;
+  end: number;
+  text: string;
+  note: string | null;
+}
+export type NewHighlight = Pick<Highlight, "paragraph_id" | "start" | "end" | "text">;
+
 export interface Article extends Item {
   content_html: string | null;
+  highlights: Highlight[];
 }
+
+/** In a snippet, matches are between \x02 and \x03. */
+export type Hit = Item & { snippet?: string };
+export type HighlightHit = Highlight & { title: string };
 
 export interface Source {
   slug: string;
@@ -39,7 +56,7 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
     const detail = await res.json().then((b) => b.detail, () => null);
     throw new Error(typeof detail === "string" ? detail : `HTTP ${res.status}`);
   }
-  return res.json();
+  return res.status === 204 ? (undefined as T) : res.json();
 }
 
 const post = <T>(path: string, body: unknown = {}) =>
@@ -51,5 +68,11 @@ export const api = {
   item: (id: string, signal?: AbortSignal) => call<Article>(`/items/${encodeURIComponent(id)}`, { signal }),
   counts: () => call<Counts>("/counts"),
   sources: () => call<Source[]>("/sources"),
+  search: (q: string, signal?: AbortSignal) =>
+    call<{ items: Hit[]; highlights: HighlightHit[] }>(`/search?q=${encodeURIComponent(q)}`, { signal }),
+  highlight: (item: string, h: NewHighlight) => post<Highlight>(`/items/${encodeURIComponent(item)}/highlights`, h),
+  editNote: (id: string, note: string) => post<Highlight>(`/highlights/${id}/edit-note`, { note: note.trim() || null }),
+  deleteHighlight: (id: string) => post<void>(`/highlights/${id}/delete`),
+  import: (what: { url: string } | { arxiv_id: string }) => post<{ status: string; item: Item }>("/import", what),
   act: (id: string, action: Action) => post<Item>(`/items/${encodeURIComponent(id)}/${action}`),
 };
