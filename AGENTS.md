@@ -44,14 +44,20 @@ cd backend && pip install -e ".[dev]"
 python -m pytest -q                      # must pass before every commit
 export READER_DATA_DIR=~/.tech-reader/data
 reader sources sync && reader ingest --force && reader stats
-reader serve                             # API on http://127.0.0.1:8000 (web UI comes next)
+reader serve                             # API and web reader on http://127.0.0.1:8000
+
+cd web && npm ci && npm run build        # build the web reader that `reader serve` shows
+npm run dev                              # or: live reload on :5173, with `reader serve` running
+npm run e2e                              # browser tests on fake articles (first: npx playwright install chromium)
+
+cd backend
 reader images                            # download article images still missing (ingest does this too)
 reader reextract                         # after changing extraction rules: redo from archived HTML, no network
 ```
 
 ## Immediate next step
 
-The first live run is done (results in `docs/HANDOFF.md`). Next is M1 weekend 2, following `docs/DESIGN-M1-WEB.md` (steps 1 and 2, content and API, are done). When a source later shows `summary_only`, `too_short`, `shorter_than_expected` or a failed discover, inspect the archived raw HTML, then fix it in `config/sources.yaml` (selector / link_pattern / filter) or in the extractor, and add a test that reproduces it.
+The first live run is done (results in `docs/HANDOFF.md`). Next is M1 weekend 2, following `docs/DESIGN-M1-WEB.md` (steps 1 to 3 are done: content, API, inbox and reading view). When a source later shows `summary_only`, `too_short`, `shorter_than_expected` or a failed discover, inspect the archived raw HTML, then fix it in `config/sources.yaml` (selector / link_pattern / filter) or in the extractor, and add a test that reproduces it.
 
 ## Parallel worktrees (Orca)
 

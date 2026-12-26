@@ -47,6 +47,11 @@ def test_only_safe_html_is_kept():
     assert 'href="https://x.test/docs"' in b.html
 
 
+def test_heading_permalinks_are_removed():
+    [b] = normalize('<h2>Basics <a href="#basics">#</a></h2>', URL)[2]
+    assert b.text == "Basics" and "<a" not in b.html
+
+
 # ---------- lists ----------
 
 def test_lists_keep_kind_number_and_level():
@@ -57,6 +62,13 @@ def test_lists_keep_kind_number_and_level():
     assert got == [("li", "three", "ol", "3", "1"), ("li", "inner", "ul", "1", "2"),
                    ("li", "after", "ol", None, "1"), ("li", "four", "ol", "4", "1"),
                    ("pre", "a\n b", None, None, "1")]
+
+
+def test_numbering_continues_after_an_interruption():
+    # Steps with code between them: each step is its own <ol start="n">.
+    blocks = blocks_of('<ol><li>Install it</li></ol><pre>pip install x</pre><ol start="2"><li>Run <b>it</b></li><li>Stop</li></ol>')
+    got = {b.text: b.html for b in blocks if b.kind == "li"}
+    assert 'data-n="1"' in got["Install it"] and 'data-n="2"' in got["Run it"] and 'data-n="3"' in got["Stop"]
 
 
 # ---------- images ----------
@@ -101,6 +113,19 @@ def test_math_is_kept_as_latex():
     assert 'data-math="display"' in text[r"\sum_{i=1}^n x_i \\ y"]
     assert r'<span data-math="inline">\hat{x} &lt; 1</span>' in text[r"Rendered \hat{x} < 1."]
     assert "Shell $HOME/$USER stays." in text
+
+
+def test_display_math_outside_paragraphs_is_kept():
+    # Lilian Weng: <div>$$..$$</div>. Eugene Yan: rendered KaTeX directly in the article's <div>.
+    blocks = blocks_of(r"""<p>First:</p><div>
+      $$ a = b $$
+      </div><p>Then:</p><span class="katex"><math display="block"><semantics><mi>c</mi>
+      <annotation encoding="application/x-tex">c = d</annotation></semantics></math></span><p>End.</p>""",
+                       head='<script src="/katex.min.js"></script>')
+    texts = [b.text for b in blocks]
+    at = texts.index("First:")
+    assert texts[at:at + 5] == ["First:", "a = b", "Then:", "c = d", "End."]
+    assert 'data-math="display"' in blocks[at + 1].html
 
 
 def test_dollars_are_money_without_a_math_library():

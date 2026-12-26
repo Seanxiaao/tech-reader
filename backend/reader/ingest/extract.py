@@ -23,7 +23,7 @@ from readability import Document
 from reader.ingest.normalize import word_count
 from reader.ingest.placeholders import Placeholders
 
-EXTRACTOR_VERSION = "3"   # bump when extraction rules change; lets us find items to re-extract
+EXTRACTOR_VERSION = "4"   # bump when extraction rules change; lets us find items to re-extract
 FULL_TEXT_WORDS = 150      # at least this many words is an article body, fewer is a teaser
 MUCH_LONGER = 1.5          # a later candidate this many times longer replaces an earlier one
 

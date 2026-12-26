@@ -6,8 +6,8 @@ The product spec lives in the PRD (Google Doc). This repo follows its milestones
 
 | Milestone | Scope | Status |
 |---|---|---|
-| M1 weekend 1 | Ingestion core: sources, adapters, polite fetching, full-text extraction + validation, paragraph ids, dedupe | ✅ this commit |
-| M1 weekend 2 | FastAPI + React reader: inbox, reading view, highlights, read events, search, manual import | next |
+| M1 weekend 1 | Ingestion core: sources, adapters, polite fetching, full-text extraction + validation, paragraph ids, dedupe | ✅ |
+| M1 weekend 2 | FastAPI + React reader: inbox, reading view, highlights, read events, search, manual import | in progress |
 | M1 weekend 3 | AWS deploy: CDK (EC2 + IAM role + SSM), Docker, Tailscale, snapshots | |
 
 ## Layout
@@ -23,7 +23,10 @@ backend/reader/
     pipeline.py  discover -> fetch original -> archive raw HTML -> extract -> store
   blobstore.py   raw HTML / PDFs (local folder now, S3 later)
   sources.py     config/sources.yaml <-> database, OPML import
+  service.py     what the reader can do: list, file, highlight, search, log events
+  api/           FastAPI routes and request safety; also serves web/dist
   cli.py         `reader` command
+web/             React + Vite + TypeScript reader
 config/sources.yaml   the sources, with per-source fetch settings
 ```
 
@@ -32,7 +35,7 @@ config/sources.yaml   the sources, with per-source fetch settings
 1. **Discover.** An adapter lists new article URLs. Feeds are only a list of links: 11 of the original 23 feeds carry just a summary, so the feed body is never trusted as the article.
 2. **Fetch the original page**, following redirects and reading `<link rel="canonical">`. The canonical URL is the dedupe key, so the same post reached from two feeds (or with tracking parameters) is stored once.
 3. **Archive the raw HTML** in the blob store, so extraction can be re-run later without hitting the site again.
-4. **Extract and validate.** Try trafilatura, then readability, then the source's CSS selector. A result passes only if it has at least 150 words, is clearly longer than the feed summary, contains the summary's first sentence, and is not mostly links. If nothing passes, fall back to the feed's own full content, else keep the summary and mark the item `summary_only`.
+4. **Extract and validate.** Try trafilatura, then readability, then the source's CSS selector. A result passes only if it has at least 150 words, is clearly longer than the feed summary, and is not mostly links. If nothing passes, fall back to the feed's own full content, else keep the summary and mark the item `summary_only`.
 5. **Normalize** into blocks (`p`, `h2`, `pre`, `li` ...) with ids that stay the same while a block's text is unchanged. Highlights point at these ids.
 
 A new source brings in only its 10 newest posts; older ones are remembered so they never show up later as "new". One failing source or article never stops the rest; a failed article is retried on the next run.

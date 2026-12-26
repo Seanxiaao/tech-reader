@@ -91,6 +91,9 @@ def _sanitize(root: Tag, base_url: str) -> None:
     for el in root.find_all(_DROP):
         if not el.decomposed:
             el.decompose()
+    for a in root.select("h1 a, h2 a, h3 a, h4 a, h5 a, h6 a"):
+        if not re.search(r"\w", a.get_text()) and not a.find("img"):
+            a.decompose()                                    # "#" or "¶" permalinks
     for el in root.find_all(True):
         if el.name not in _ALLOWED:
             el.unwrap()

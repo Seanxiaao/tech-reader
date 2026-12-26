@@ -1,6 +1,7 @@
 """The HTTP API: every action, the finished rule, highlight checks and request safety."""
 import json
 import uuid
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -262,3 +263,18 @@ def test_other_websites_cannot_use_the_api(stocked):
     ok = stocked.post(url, headers={"origin": "http://127.0.0.1:8000"})
     assert ok.status_code == 200 and "default-src 'self'" in ok.headers["content-security-policy"]
     assert "access-control-allow-origin" not in ok.headers
+
+
+def test_web_reader_is_served_next_to_the_api(settings, conn, net, tmp_path):
+    web = tmp_path / "dist"
+    unbuilt = TestClient(create_app(replace(settings, web_dir=web)), base_url="http://localhost")
+    assert unbuilt.get("/").status_code == 503
+    (web / "assets").mkdir(parents=True)
+    (web / "index.html").write_text("<p>app</p>")
+    (web / "assets" / "a-1.js").write_text("1")
+    c = TestClient(create_app(replace(settings, web_dir=web)), base_url="http://localhost")
+    page = c.get("/?view=later")
+    assert page.text == "<p>app</p>" and page.headers["cache-control"] == "no-cache"
+    assert "immutable" in c.get("/assets/a-1.js").headers["cache-control"]
+    assert c.get("/api/counts").status_code == 200 and c.get("/api/nope").status_code == 404
+    assert c.get("/../reader.db").status_code == 404

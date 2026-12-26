@@ -7,7 +7,8 @@ from typing import Annotated, Callable, Iterator, Literal
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, BackgroundTasks, Depends, FastAPI, HTTPException, Query, Request, Response
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, PlainTextResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import AwareDatetime, BaseModel, Field
 
 from reader import db, service
@@ -166,11 +167,22 @@ def create_app(settings: Settings, transport: Transport | None = None,
     def invalid(_: Request, e: service.Invalid) -> JSONResponse:
         return JSONResponse({"detail": str(e)}, 422)
 
+    if (settings.web_dir / "index.html").exists():
+        app.mount("/", StaticFiles(directory=settings.web_dir, html=True))
+    else:
+        @app.get("/")
+        def not_built() -> PlainTextResponse:
+            return PlainTextResponse("The web reader is not built yet: cd web && npm ci && npm run build", 503)
+
     @app.middleware("http")
     async def guard(request: Request, call_next):
         problem = _guard(request, settings)
         response = JSONResponse({"detail": problem}, 403) if problem else await call_next(request)
         response.headers.setdefault("Content-Security-Policy", CSP)
+        if request.url.path.startswith("/assets/"):          # file names change with their content
+            response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+        else:
+            response.headers.setdefault("Cache-Control", "no-cache")
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "same-origin"
         return response

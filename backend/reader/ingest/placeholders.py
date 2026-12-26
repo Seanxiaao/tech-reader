@@ -16,6 +16,7 @@ _MARK = re.compile(r"zq(?:img|tex)\d+qz")
 _BLOCKED = ["script", "style", "pre", "code", "textarea", "title", "head"]
 _INLINE_PARENTS = ["p", "h1", "h2", "h3", "h4", "h5", "h6", "a", "span", "li", "td", "th", "dt", "dd", "button"]
 ENOUGH_PX = 1400             # twice the width of the reading column, for high-density screens
+_PHRASING = {"a", "b", "br", "code", "em", "i", "span", "strong", "sub", "sup"}
 MIN_IMAGE_PX = 48            # smaller is an icon, an avatar or a tracking pixel
 
 # $$..$$, \[..\], \(..\), and $..$ by pandoc's rule: no space just inside the dollars and no
@@ -41,6 +42,11 @@ class Placeholders:
         self._hide_rendered_math(soup)
         if _MATH_LIBRARY.search(html):                       # otherwise a dollar sign is just money
             self._hide_tex_source(soup)
+        self._wrap_lone_math(soup)
+        for ol in soup.find_all("ol", start=re.compile(r"^\d+$")):    # trafilatura drops the attribute
+            first = ol.find("li")
+            if first and ol["start"] != "1":
+                first.insert(0, f"zqstart{ol['start']}qz ")
         self._hide_images(soup)
         return str(soup)
 
@@ -79,6 +85,15 @@ class Placeholders:
                 new = _TEX.sub(swap, str(node))
                 if new != node:
                     node.replace_with(new)
+
+    def _wrap_lone_math(self, soup: BeautifulSoup) -> None:
+        """trafilatura drops text lying directly in a <div>, which is where display math often is."""
+        for node in soup.find_all(string=_MARK):
+            if not _MARK.sub("", node).strip() and not node.find_parent(_INLINE_PARENTS):
+                beside = [s for s in (node.previous_sibling, node.next_sibling)
+                          if s is not None and (s.name in _PHRASING if isinstance(s, Tag) else s.strip())]
+                if not beside:                               # else it is part of a sentence
+                    node.wrap(soup.new_tag("p"))
 
     def _hide_images(self, soup: BeautifulSoup) -> None:
         seen: set[str] = set()                               # <noscript> repeats lazy-loaded images
@@ -132,6 +147,8 @@ class Placeholders:
     # ---------- after extraction ----------
 
     def restore(self, html: str) -> str:
+        html = re.sub(r"<ol[^>]*>(\s*<li[^>]*>\s*(?:<p[^>]*>\s*)?)zqstart(\d+)qz\s*", r'<ol start="\2">\1', html)
+        html = re.sub(r"zqstart\d+qz\s*", "", html)
         # A paragraph holding nothing but a figure becomes the figure.
         html = re.sub(r"<p>\s*(zqimg\d+qz)\s*</p>", lambda m: self._restore_alone(m[1]), html)
         for _ in range(3):                                   # captions can hold math
