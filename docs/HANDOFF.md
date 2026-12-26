@@ -17,15 +17,14 @@ Fixed, each with a regression test: summary checks that rejected good articles, 
 
 Still open:
 
-- trafilatura drops math formulas (seen on Lilian Weng and Hugging Face); readability keeps the LaTeX. Decide together with math rendering in the reading view.
 - `summary_not_found` is now a warning in `items.meta_json`, not a rejection. About half of the articles carry it, so it is a hint for debugging, not an alarm.
 - Uber Engineering has no working feed. It is not in sources.yaml; PRD 6.2 still lists it and needs updating.
 
 ## Next steps, in order
 
 1. ~~**Live run.**~~ Done, see above.
-2. **Push** to a new public repo `github.com/Seanxiaao/<name>` (create it empty: no README, .gitignore or license). Ask Ye about adding an MIT LICENSE.
-3. **M1 weekend 2:** FastAPI API and a React + Vite + TypeScript web reader. Scope is in CLAUDE.md and PRD section 7. Keep the API action-shaped.
+2. ~~**Push**~~ to `github.com/Seanxiaao/tech-reader`: done. Ask Ye about adding an MIT LICENSE.
+3. **M1 weekend 2:** FastAPI API and a React + Vite + TypeScript web reader. Design and build order: `docs/DESIGN-M1-WEB.md`. Step 1 (images, math, lists, text rule) is done.
 4. **M1 weekend 3:** CDK deploy (see CLAUDE.md), then re-run all sources from EC2, because the server's IP may be treated differently from a home connection.
 
 ## Working agreements with Ye

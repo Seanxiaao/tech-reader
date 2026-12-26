@@ -162,6 +162,29 @@ def has_highlights(conn: sqlite3.Connection, item_id: str) -> bool:
                         (item_id,)).fetchone() is not None
 
 
+# ---------- images ----------
+
+def add_images(conn: sqlite3.Connection, urls: Iterable[str]) -> None:
+    """Queue images for download; ones already known are left as they are."""
+    ts = now_iso()
+    conn.executemany("INSERT OR IGNORE INTO images (id, url, created_at, updated_at) VALUES (?,?,?,?)",
+                     [(new_id(), u, ts, ts) for u in urls])
+
+
+def pending_images(conn: sqlite3.Connection) -> list[sqlite3.Row]:
+    return conn.execute("""SELECT * FROM images WHERE status = 'pending' AND deleted_at IS NULL
+                           ORDER BY created_at, rowid""").fetchall()
+
+
+def mark_image(conn: sqlite3.Connection, image_id: str, *, status: str, blob_key: str | None = None,
+               content_type: str | None = None, size: int | None = None, error: str | None = None) -> None:
+    conn.execute("""UPDATE images SET status=?, blob_key=?, content_type=?, bytes=?, error=?,
+                    attempts=attempts+1, updated_at=? WHERE id=?""",
+                 (status, blob_key, content_type, size, (error or "")[:500] or None, now_iso(), image_id))
+
+
+# ---------- http cache ----------
+
 def get_http_cache(conn: sqlite3.Connection, url: str) -> sqlite3.Row | None:
     return conn.execute("SELECT * FROM http_cache WHERE url = ?", (url,)).fetchone()
 

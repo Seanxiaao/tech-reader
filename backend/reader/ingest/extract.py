@@ -21,8 +21,9 @@ from bs4 import BeautifulSoup
 from readability import Document
 
 from reader.ingest.normalize import word_count
+from reader.ingest.placeholders import Placeholders
 
-EXTRACTOR_VERSION = "2"   # bump when extraction rules change; lets us find items to re-extract
+EXTRACTOR_VERSION = "3"   # bump when extraction rules change; lets us find items to re-extract
 FULL_TEXT_WORDS = 150      # at least this many words is an article body, fewer is a teaser
 MUCH_LONGER = 1.5          # a later candidate this many times longer replaces an earlier one
 
@@ -76,6 +77,8 @@ def page_meta(html: str) -> PageMeta:
 
 def extract(html: str, url: str, *, summary: str | None = None, selector: str | None = None) -> Extraction:
     attempts: dict[str, str] = {}
+    marks = Placeholders(url)
+    html = marks.hide(html)
     best: tuple[int, str, str] | None = None                 # (words, method, html)
     for method, fn in (("trafilatura", _trafilatura),
                        ("readability", _readability),
@@ -84,6 +87,7 @@ def extract(html: str, url: str, *, summary: str | None = None, selector: str | 
         if not candidate:
             attempts[method] = "empty"
             continue
+        candidate = marks.restore(candidate)
         status = validate(candidate, summary)
         attempts[method] = status
         if status == "ok":

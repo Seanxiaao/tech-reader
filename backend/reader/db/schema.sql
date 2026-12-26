@@ -66,6 +66,23 @@ CREATE TABLE IF NOT EXISTS paragraphs (
   PRIMARY KEY (item_id, pid)
 );
 
+-- Images used in articles, downloaded so posts stay readable when the site goes away (A-3).
+-- content_html keeps the original address; the local copy is used when status = 'ok'.
+CREATE TABLE IF NOT EXISTS images (
+  id            TEXT PRIMARY KEY,
+  url           TEXT NOT NULL UNIQUE,
+  status        TEXT NOT NULL DEFAULT 'pending',   -- pending | ok | failed
+  blob_key      TEXT,
+  content_type  TEXT,
+  bytes         INTEGER,
+  attempts      INTEGER NOT NULL DEFAULT 0,
+  error         TEXT,
+  created_at    TEXT NOT NULL,
+  updated_at    TEXT NOT NULL,
+  deleted_at    TEXT
+);
+CREATE INDEX IF NOT EXISTS images_pending ON images(status) WHERE status = 'pending';
+
 CREATE TABLE IF NOT EXISTS highlights (
   id            TEXT PRIMARY KEY,
   item_id       TEXT NOT NULL REFERENCES items(id),

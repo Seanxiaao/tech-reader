@@ -5,6 +5,7 @@
   reader sources list                 sources with health (last fetch, failures)
   reader ingest [--source SLUG] [--force]   run due sources once (or the ones named)
   reader reextract [--source SLUG]    redo extraction from archived HTML, no network
+  reader images                       download article images that are still missing
   reader worker [--tick SECONDS]      loop forever, running sources when they are due
   reader import URL                   manual import of one article
   reader stats                        item counts by source and extraction status
@@ -54,6 +55,8 @@ def main(argv: list[str] | None = None) -> int:
     rex = sub.add_parser("reextract")
     rex.add_argument("--source", action="append", dest="slugs")
 
+    sub.add_parser("images")
+
     wk = sub.add_parser("worker")
     wk.add_argument("--tick", type=int, default=300, help="seconds between due-source checks")
 
@@ -84,6 +87,9 @@ def main(argv: list[str] | None = None) -> int:
     elif args.cmd == "reextract":
         for slug, counts in pipeline.reextract(args.slugs).items():
             print(f"{slug:28} {counts}")
+        print("run `reader images` to download new images")
+    elif args.cmd == "images":
+        print(pipeline.download_images())
     elif args.cmd == "worker":
         logging.info("worker started; checking every %ss", args.tick)
         while True:
@@ -94,6 +100,7 @@ def main(argv: list[str] | None = None) -> int:
     elif args.cmd == "import":
         status, item_id = pipeline.import_url(args.url)
         print(f"{status}: {item_id}")
+        pipeline.download_images()
     elif args.cmd == "stats":
         for r in conn.execute("""SELECT s.slug, i.content_source, i.extraction_status, COUNT(*) n, AVG(i.word_count) w
                                  FROM items i JOIN sources s ON s.id = i.source_id

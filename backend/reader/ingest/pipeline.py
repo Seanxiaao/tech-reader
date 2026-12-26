@@ -20,7 +20,9 @@ from reader.config import Settings
 from reader.ingest import extract as ex
 from reader.ingest.adapters import Discovered, get_adapter
 from reader.ingest.fetch import Fetcher
-from reader.ingest.normalize import Block, normalize, word_count
+from reader.ingest.images import download_images
+from reader.ingest.normalize import Block, image_urls, normalize, word_count
+from reader.ingest.placeholders import Placeholders
 from reader.ingest.urls import normalize_url
 
 log = logging.getLogger("reader.ingest")
@@ -77,7 +79,12 @@ class Pipeline:
             rows = [r for r in (db.source_by_slug(self.conn, s) for s in slugs) if r]
         else:
             rows = db.list_sources(self.conn) if force else self.due_sources()
-        return [self.run_source(r) for r in rows if r["adapter"] != "manual"]
+        reports = [self.run_source(r) for r in rows if r["adapter"] != "manual"]
+        self.download_images()
+        return reports
+
+    def download_images(self) -> dict[str, int]:
+        return download_images(self.conn, self.fetcher, self.blobs)
 
     # ---------- one source ----------
 
@@ -199,6 +206,7 @@ class Pipeline:
             "state": state,
         }
         db.insert_item(self.conn, item, _paragraphs(content.blocks))
+        db.add_images(self.conn, image_urls(content.fields["content_html"]))
         source_kind = content.fields["content_source"]
         return result.status if source_kind == "extracted" else source_kind
 
@@ -213,11 +221,12 @@ class Pipeline:
         if result.ok:
             body, content_source, method = result.html, "extracted", result.method
         elif ex.is_full_text(feed_html):
-            body, content_source, method = feed_html, "feed", "feed"
+            marks = Placeholders(url)
+            body, content_source, method = marks.restore(marks.hide(feed_html)), "feed", "feed"
         else:
             body, content_source, method = None, "summary_only", None
 
-        content_html, content_text, blocks = normalize(body) if body else ("", "", [])
+        content_html, content_text, blocks = normalize(body, url) if body else ("", "", [])
         return Content(blocks=blocks, result=result, fields={
             "summary": summary,
             "content_html": content_html or None,
@@ -265,6 +274,7 @@ class Pipeline:
                 fields["title"] = page_meta.title
         info.update(attempts=content.result.attempts, warning=content.result.warning)
         db.update_item_content(self.conn, row["id"], {**fields, "meta": info}, _paragraphs(content.blocks))
+        db.add_images(self.conn, image_urls(fields["content_html"]))
         return new_source
 
 

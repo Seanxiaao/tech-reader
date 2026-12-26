@@ -38,7 +38,7 @@ def test_loose_text_in_containers_becomes_paragraphs():
     _, _, blocks = normalize("<div>Bare text with <a href='/x'>a link</a> and more.<!-- no --><p>Block.</p>"
                              "Tail <span>text</span>.</div>")
     assert [(b.kind, b.text) for b in blocks] == [
-        ("p", "Bare text with a link and more."), ("p", "Block."), ("p", "Tail text .")]
+        ("p", "Bare text with a link and more."), ("p", "Block."), ("p", "Tail text.")]
 
 
 # ---------- validate / extract ----------

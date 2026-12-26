@@ -14,6 +14,10 @@ from reader import db
 from reader.config import Settings
 
 
+ACCEPT_PAGE = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
+ACCEPT_IMAGE = "image/avif,image/webp,image/*,*/*;q=0.5"
+
+
 @dataclass
 class Response:
     url: str              # final URL after redirects
@@ -57,6 +61,10 @@ class FetchError(Exception):
     pass
 
 
+class Refused(FetchError):
+    """Trying again later won't help: robots.txt, 403, 404, or unusable content."""
+
+
 class Fetcher:
     def __init__(self, settings: Settings, conn: sqlite3.Connection, transport: Transport | None = None,
                  sleep: Callable[[float], None] = time.sleep, clock: Callable[[], float] = time.monotonic) -> None:
@@ -69,16 +77,15 @@ class Fetcher:
         self._last: dict[str, float] = {}
         self._robots: dict[str, urllib.robotparser.RobotFileParser] = {}
 
-    def get(self, url: str, *, conditional: bool = False) -> Response:
+    def get(self, url: str, *, conditional: bool = False, accept: str = ACCEPT_PAGE) -> Response:
         """GET with politeness. With conditional=True, sends ETag/If-Modified-Since and may return 304.
 
         New validators are held until `commit_validators`: saving them before the feed's articles
         are stored would turn a failed article into a 304 next time, so it would never be retried.
         """
         if not self._allowed(url):
-            raise FetchError(f"robots.txt disallows {url}")
-        headers = {"User-Agent": self.settings.user_agent,
-                   "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"}
+            raise Refused(f"robots.txt disallows {url}")
+        headers = {"User-Agent": self.settings.user_agent, "Accept": accept}
         if conditional:
             cached = db.get_http_cache(self.conn, url)
             if cached and cached["etag"]:
@@ -113,7 +120,7 @@ class Fetcher:
                 if resp.status in (200, 304):
                     return resp
                 if resp.status in (403, 404, 410, 451):          # retrying won't help
-                    raise FetchError(f"HTTP {resp.status} for {url}")
+                    raise Refused(f"HTTP {resp.status} for {url}")
                 last_error = FetchError(f"HTTP {resp.status} for {url}")
             if attempt < self.settings.max_retries - 1:
                 self.sleep(2 ** (attempt + 1))                   # 2 s, 4 s
