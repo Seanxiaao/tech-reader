@@ -2,12 +2,15 @@
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 import uuid
 from datetime import datetime, timezone
 from importlib import resources
 from pathlib import Path
 from typing import Any, Iterable
+
+from reader.ingest.normalize import word_count
 
 
 def now_iso() -> str:
@@ -123,6 +126,25 @@ def mark_seen(conn: sqlite3.Connection, source_id: str, url: str, status: str) -
 
 def item_by_canonical(conn: sqlite3.Connection, canonical_url: str) -> sqlite3.Row | None:
     return conn.execute("SELECT * FROM items WHERE canonical_url = ?", (canonical_url,)).fetchone()
+
+
+def same_title(conn: sqlite3.Connection, title: str, source_id: str, published_at: str | None,
+               days: int = 7) -> sqlite3.Row | None:
+    """An item from another source with the same title, published within `days` (F-2).
+
+    Exact, not similar: similar titles are parts 1 and 2 of a post, or two releases. Titles of
+    one or two words ("Introduction") say too little.
+    """
+    key = _title_key(title)
+    if not published_at or word_count(key) < 3:
+        return None
+    rows = conn.execute("""SELECT * FROM items WHERE source_id != ? AND deleted_at IS NULL
+                           AND ABS(julianday(published_at) - julianday(?)) <= ?""", (source_id, published_at, days))
+    return next((r for r in rows if _title_key(r["title"]) == key), None)
+
+
+def _title_key(title: str) -> str:
+    return " ".join(re.findall(r"\w+", title.casefold()))
 
 
 def insert_item(conn: sqlite3.Connection, item: dict, paragraphs: list[dict]) -> str:

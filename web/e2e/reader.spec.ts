@@ -197,18 +197,22 @@ test("reading to the end files the article as read", async ({ page }) => {
 test("time away from the keyboard does not count as reading", async ({ page }) => {
   await page.clock.install();
   await open(page, "Alpha post 30");
-  await page.locator(".reader").evaluate((p) => p.scrollTo(0, p.scrollHeight));
+  await page.locator(".reader").evaluate((p) => new Promise<void>((done) => {
+    p.addEventListener("scroll", () => done(), { once: true }); // or it lands in the middle of the fast-forward
+    p.scrollTo(0, p.scrollHeight);
+  }));
   const sent: number[] = [];
   page.on("request", (r) => {
     if (!r.url().endsWith("/api/events")) return;
+    expect(r.postDataJSON().device).toMatch(/^(mac|windows|other)$/);
     for (const e of r.postDataJSON().events) if (e.type === "read_tick") sent.push(e.value.active_ms);
   });
   await page.clock.runFor(600_000);
   await page.keyboard.press("Escape");
-  await expect.poll(() => sent.length).toBeGreaterThan(5);
-  const total = sent.reduce((a, b) => a + b, 0);
-  expect(total).toBeGreaterThan(50_000);
-  expect(total).toBeLessThan(70_000);
+  const total = () => sent.reduce((a, b) => a + b, 0);
+  await expect.poll(total).toBeGreaterThan(50_000); // the last batches arrive after the page is left
+  await page.waitForLoadState("networkidle");
+  expect(total()).toBeLessThan(70_000);
 });
 
 test("search as you type", async ({ page }) => {

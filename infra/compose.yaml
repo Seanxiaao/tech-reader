@@ -1,0 +1,34 @@
+# Runs on the server. infra/deploy.sh copies it there and fills in the variables.
+name: reader
+
+x-app: &app
+  image: ghcr.io/seanxiaao/tech-reader:${READER_VERSION:?}
+  restart: always
+  init: true
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  volumes:
+    - type: bind
+      source: /data/reader
+      target: /data
+      bind: { create_host_path: false } # data disk not mounted: fail, don't start an empty library
+
+services:
+  web:
+    <<: *app
+    command: ["reader", "serve", "--host", "0.0.0.0"]
+    environment:
+      READER_ALLOWED_HOSTS: ${READER_ALLOWED_HOSTS:-}
+    ports: ["127.0.0.1:8000:8000"] # only this machine; Tailscale forwards to it
+    mem_limit: 400m
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/api/counts', timeout=5)"]
+      interval: 60s
+      start_period: 20s
+
+  worker:
+    <<: *app
+    command: ["reader", "worker"]
+    mem_limit: 500m

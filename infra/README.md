@@ -1,0 +1,46 @@
+# Deployment
+
+Design and reasons: `docs/DESIGN-M1-DEPLOY.md`. Nothing here holds account ids or credentials; keep it that way.
+
+## Once
+
+1. **AWS account:** turn on MFA for the root user. Then sign in on the Mac with short-lived credentials: AWS CLI 2.32 or newer, `aws login`. Don't create access keys. Install the [Session Manager plugin](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-install-plugin.html).
+2. **Tailscale:** an account, the app on the Mac and the iPhone, and MagicDNS and HTTPS turned on in the admin console.
+3. `cp infra/.env.example infra/.env` and fill it in. Git ignores it.
+4. `infra/stack.sh diff`, read it, then `infra/stack.sh deploy`.
+5. `infra/shell.sh`, then on the server `sudo reader-join` and open the link it prints. In the Tailscale admin console, disable key expiry for `reader`.
+6. The first published image is private: on GitHub, open the package `tech-reader` and make it public.
+7. `infra/deploy.sh`
+
+## Every release
+
+Merge to `main`, wait for CI to publish the image, then `infra/deploy.sh`. To roll back: `infra/deploy.sh <older commit>`.
+
+## Moving the library to the server
+
+First let the empty server fetch every source, and compare with the Mac: `sudo docker compose -f /opt/reader/compose.yaml run --rm worker reader ingest --force`, then `reader stats`. A site may refuse cloud addresses.
+
+```bash
+# Mac, with the reader stopped
+cd ~/.tech-reader/data && sqlite3 reader.db ".backup /tmp/reader.db"
+tar -czf /tmp/library.tgz -C /tmp reader.db -C ~/.tech-reader/data blobs
+tailscale file cp /tmp/library.tgz reader:
+
+# Server
+cd /opt/reader && sudo docker compose down
+sudo tailscale file get /data/
+sudo mv /data/reader /data/reader-empty && sudo install -d -o 1000 -g 1000 -m 700 /data/reader
+sudo tar -xzf /data/library.tgz -C /data/reader && sudo chown -R 1000:1000 /data/reader
+sudo sqlite3 /data/reader/reader.db "PRAGMA integrity_check"
+sudo docker compose up -d --wait
+```
+
+Compare the counts of items, images, highlights and events on both sides before deleting `reader-empty` and `library.tgz`. From then on the server has the only library that counts.
+
+## Restoring a backup
+
+Snapshots are taken daily at 10:00 UTC and 14 are kept. In the EC2 console, create a volume from a snapshot in the server's availability zone, attach it, mount it read-only next to `/data`, check it with `PRAGMA integrity_check` on a copy, and copy it over with the containers stopped.
+
+## Replacing the server
+
+Changing `UBUNTU_AMI` or another property that replaces the instance fails while the old server holds the data disk. Stop the server and detach the disk `tech-reader-data` first, then deploy. The disk brings the library and the Tailscale identity along.

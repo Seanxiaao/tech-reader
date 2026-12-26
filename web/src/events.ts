@@ -1,4 +1,5 @@
 import { useEffect, useRef, type RefObject } from "react";
+import { DEVICE } from "./api";
 
 /** Raw reading signals. The server decides from them what counts as finished. */
 type Kind = "impression" | "open" | "open_original" | "read_tick";
@@ -30,7 +31,7 @@ export async function send(): Promise<void> {
   queue = queue.slice(batch.length);
   try {
     const res = await fetch("/api/events", {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ events: batch }), keepalive: true,
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ device: DEVICE, events: batch }), keepalive: true,
     });
     if (res.status >= 500) throw new Error(`HTTP ${res.status}`);
   } catch {
@@ -41,7 +42,7 @@ export async function send(): Promise<void> {
 function sendOnLeave() {
   while (queue.length) {
     const batch = queue.slice(0, 200); // beacons are limited to 64 KB
-    const body = new Blob([JSON.stringify({ events: batch })], { type: "application/json" });
+    const body = new Blob([JSON.stringify({ device: DEVICE, events: batch })], { type: "application/json" });
     if (!navigator.sendBeacon("/api/events", body)) return;
     queue = queue.slice(batch.length);
   }

@@ -2,6 +2,7 @@
 
   reader sources sync                 apply config/sources.yaml to the database
   reader sources import-opml FILE     print a sources.yaml built from an OPML export
+  reader sources export-opml          print the feeds as OPML for other readers
   reader sources list                 sources with health (last fetch, failures)
   reader ingest [--source SLUG] [--force]   run due sources once (or the ones named)
   reader reextract [--source SLUG]    redo extraction from archived HTML, no network
@@ -47,6 +48,8 @@ def main(argv: list[str] | None = None) -> int:
     s_sync.add_argument("--file", type=Path, default=DEFAULT_SOURCES)
     s_opml = ssub.add_parser("import-opml")
     s_opml.add_argument("file", type=Path)
+    s_out = ssub.add_parser("export-opml")
+    s_out.add_argument("--file", type=Path, default=DEFAULT_SOURCES)
     ssub.add_parser("list")
 
     ing = sub.add_parser("ingest")
@@ -77,6 +80,12 @@ def main(argv: list[str] | None = None) -> int:
         print(yaml.safe_dump(sources.from_opml(args.file.read_text()), sort_keys=False, allow_unicode=True))
         return 0
 
+    if args.cmd == "sources" and args.action == "export-opml":
+        xml, skipped = sources.to_opml(sources.load(args.file))
+        print(xml, end="")
+        if skipped:
+            print(f"left out, no feed: {', '.join(skipped)}", file=sys.stderr)
+        return 0
     if args.cmd == "serve":
         import uvicorn
 

@@ -6,7 +6,7 @@ import time
 from typing import Annotated, Callable, Iterator, Literal
 from urllib.parse import urlsplit
 
-from fastapi import APIRouter, BackgroundTasks, Depends, FastAPI, HTTPException, Query, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, FastAPI, Header, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import AwareDatetime, BaseModel, Field
@@ -49,9 +49,14 @@ class EventIn(BaseModel):
     value: dict[str, float] = {}
 
 
+# Kind of device ("mac", "iphone"), recorded with every event (E-2). Beacons can't set headers,
+# so /events takes it in the body.
+Device = Annotated[str | None, Header(alias="X-Reader-Device", max_length=20)]
+
+
 class EventsIn(BaseModel):
     events: list[EventIn] = Field(max_length=500)
-    device: str | None = Field(None, max_length=100)
+    device: str | None = Field(None, max_length=20)
 
 
 def create_app(settings: Settings, transport: Transport | None = None,
@@ -108,12 +113,12 @@ def create_app(settings: Settings, transport: Transport | None = None,
     # ---------- actions ----------
 
     @api.post("/items/{item_id}/highlights", status_code=201)
-    def add_highlight(conn: Conn, item_id: str, body: HighlightIn) -> dict:
-        return service.add_highlight(conn, item_id, **body.model_dump())
+    def add_highlight(conn: Conn, item_id: str, body: HighlightIn, device: Device = None) -> dict:
+        return service.add_highlight(conn, item_id, **body.model_dump(), device=device)
 
     @api.post("/items/{item_id}/{action}")
-    def act(conn: Conn, item_id: str, action: Literal[service.ACTIONS]) -> dict:
-        return service.act(conn, settings, item_id, action)
+    def act(conn: Conn, item_id: str, action: Literal[service.ACTIONS], device: Device = None) -> dict:
+        return service.act(conn, settings, item_id, action, device=device)
 
     @api.post("/highlights/{highlight_id}/edit-note")
     def edit_note(conn: Conn, highlight_id: str, body: NoteIn) -> dict:

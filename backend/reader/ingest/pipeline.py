@@ -202,6 +202,15 @@ class Pipeline:
         if known:
             return "duplicate", known["id"]
 
+        # Link text on a listing page comes with labels and dates; the article's own title is clean.
+        title = meta.title or d.title if source["adapter"] == "category_page" else d.title or meta.title
+        published_at = d.published_at or _iso(meta.published_at)
+        if source["adapter"] != "manual":                    # an import is a deliberate choice
+            known = db.same_title(self.conn, title or "", source["id"], published_at)
+            if known:
+                log.info("%s: same title as %s", d.url, known["url"])
+                return "duplicate", known["id"]
+
         content_page, content_url = page_html, resp.url
         follow = fetch_cfg.get("follow_link")                # e.g. Jepsen blog post -> full analysis
         if follow:
@@ -217,8 +226,6 @@ class Pipeline:
         content = self._content(content_page, content_url, summary=d.summary, description=meta.description,
                                 feed_html=d.feed_html, selector=fetch_cfg.get("selector"))
         result = content.result
-        # Link text on a listing page comes with labels and dates; the article's own title is clean.
-        title = meta.title or d.title if source["adapter"] == "category_page" else d.title or meta.title
         item = {
             "source_id": source["id"],
             "url": d.url,
@@ -226,7 +233,7 @@ class Pipeline:
             "external_id": f"arXiv:{arxiv_id(canonical)}" if arxiv_id(canonical) else None,
             "title": title or canonical,
             "author": d.author or meta.author,
-            "published_at": d.published_at or _iso(meta.published_at),
+            "published_at": published_at,
             "discovered_at": db.now_iso(),
             "fetched_at": db.now_iso(),
             "raw_blob_key": raw_key,

@@ -153,7 +153,7 @@ def get_image(conn: sqlite3.Connection, image_id: str) -> sqlite3.Row:
 
 # ---------- actions ----------
 
-def act(conn: sqlite3.Connection, settings: Settings, item_id: str, action: str) -> dict:
+def act(conn: sqlite3.Connection, settings: Settings, item_id: str, action: str, *, device: str | None = None) -> dict:
     """File or star an item, and log it. Repeating an action changes nothing and logs nothing."""
     column, value, event = _ACTIONS[action]
     with db.tx(conn):
@@ -164,7 +164,7 @@ def act(conn: sqlite3.Connection, settings: Settings, item_id: str, action: str)
         # "inbox" is always logged: it also resets an item that is only computed as read.
         if before[0] != value or action == "inbox":
             conn.execute(f"UPDATE items SET {column} = ?, updated_at = ? WHERE id = ?", (value, db.now_iso(), item_id))
-            _log(conn, item_id, event, {"manual": True} if event == "finished" else {})
+            _log(conn, item_id, event, {"manual": True} if event == "finished" else {}, device)
     return get_summary(conn, settings, item_id)
 
 
@@ -174,7 +174,7 @@ def get_summary(conn: sqlite3.Connection, settings: Settings, item_id: str) -> d
 
 
 def add_highlight(conn: sqlite3.Connection, item_id: str, *, paragraph_id: str, start: int, end: int, text: str,
-                  note: str | None = None) -> dict:
+                  note: str | None = None, device: str | None = None) -> dict:
     """Offsets are Unicode code points in the paragraph's text. The quoted text must match, so a
     client that counts differently fails here instead of storing a highlight in the wrong place."""
     with db.tx(conn):
@@ -189,7 +189,7 @@ def add_highlight(conn: sqlite3.Connection, item_id: str, *, paragraph_id: str, 
         conn.execute("""INSERT INTO highlights (id, item_id, paragraph_id, start_offset, end_offset, text, note,
                         created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?)""",
                      (hid, item_id, paragraph_id, start, end, text, note or None, ts, ts))
-        _log(conn, item_id, "highlight", {"highlight_id": hid})
+        _log(conn, item_id, "highlight", {"highlight_id": hid}, device)
     return _highlight(_live_highlight(conn, hid))
 
 
@@ -233,10 +233,10 @@ def add_events(conn: sqlite3.Connection, events: list[dict]) -> int:
     return added
 
 
-def _log(conn: sqlite3.Connection, item_id: str, kind: str, value: dict) -> None:
+def _log(conn: sqlite3.Connection, item_id: str, kind: str, value: dict, device: str | None) -> None:
     ts = datetime.now(timezone.utc).isoformat(timespec="milliseconds")
-    conn.execute("INSERT INTO events (id, item_id, type, value_json, ts) VALUES (?,?,?,?,?)",
-                 (db.new_id(), item_id, kind, json.dumps(value, sort_keys=True), ts))
+    conn.execute("INSERT INTO events (id, item_id, type, value_json, device, ts) VALUES (?,?,?,?,?,?)",
+                 (db.new_id(), item_id, kind, json.dumps(value, sort_keys=True), device, ts))
 
 
 # ---------- search ----------

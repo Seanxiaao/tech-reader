@@ -1,5 +1,5 @@
 """Source configuration: config/sources.yaml is the source of truth; `sync` writes it to the DB.
-`from_opml` turns an OPML export into a starting sources.yaml (S-2)."""
+`from_opml` turns an OPML export into a starting sources.yaml, `to_opml` goes the other way (S-2)."""
 from __future__ import annotations
 
 import re
@@ -75,6 +75,25 @@ def from_opml(opml_text: str) -> dict:
             out.append({"slug": slug, "name": name, "adapter": "rss", "tier": "blog",
                         "url": o.get("xmlUrl"), "tags": [tag] if tag and folder is not o else []})
     return {"sources": out}
+
+
+def to_opml(sources: list[dict]) -> tuple[str, list[str]]:
+    """sources.yaml -> OPML for other readers. Returns (xml, names left out because they have no feed).
+    Filters and fetch settings have no place in OPML, so other readers will show unfiltered feeds."""
+    root = ET.Element("opml", version="2.0")
+    ET.SubElement(ET.SubElement(root, "head"), "title").text = "Tech reader sources"
+    body = ET.SubElement(root, "body")
+    skipped = []
+    for s in sources:
+        if s["adapter"] != "rss":
+            skipped.append(s["name"])
+            continue
+        feeds = (s.get("config") or {}).get("feed_urls") or [s["url"]]
+        for i, feed in enumerate(feeds, 1):
+            name = s["name"] if len(feeds) == 1 else f"{s['name']} ({i})"
+            ET.SubElement(body, "outline", type="rss", text=name, title=name, xmlUrl=feed)
+    ET.indent(root)
+    return ET.tostring(root, encoding="unicode", xml_declaration=True) + "\n", skipped
 
 
 def _slug(name: str, used: set[str]) -> str:

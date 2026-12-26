@@ -1,0 +1,12 @@
+# The image is public, so list what goes in; everything else (data, .env, infra) stays out.
+*
+!backend/pyproject.toml
+!backend/reader
+!config
+!web
+web/node_modules
+web/dist
+web/e2e
+web/test-results
+**/.env*
+**/__pycache__

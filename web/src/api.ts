@@ -59,8 +59,16 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
   return res.status === 204 ? (undefined as T) : res.json();
 }
 
+/** Kind of device, recorded with every event. An iPad calls itself a Mac, but has a touch screen. */
+export const DEVICE = (() => {
+  const ua = navigator.userAgent;
+  if (/iPhone/.test(ua)) return "iphone";
+  if (/iPad/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1)) return "ipad";
+  return /Android/.test(ua) ? "android" : /Macintosh/.test(ua) ? "mac" : /Windows/.test(ua) ? "windows" : "other";
+})();
+
 const post = <T>(path: string, body: unknown = {}) =>
-  call<T>(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  call<T>(path, { method: "POST", headers: { "Content-Type": "application/json", "X-Reader-Device": DEVICE }, body: JSON.stringify(body) });
 
 export const api = {
   items: (params: URLSearchParams, signal?: AbortSignal) =>

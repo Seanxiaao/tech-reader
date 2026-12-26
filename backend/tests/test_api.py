@@ -94,6 +94,8 @@ def test_actions_change_state_once_and_are_logged(stocked, conn):
     assert stocked.post(f"/api/items/{a}/unstar").json()["starred"] is False
     log = [r["type"] for r in conn.execute("SELECT type FROM events WHERE item_id = ? ORDER BY rowid", (a,))]
     assert log == ["archive", "inbox", "later", "finished", "star", "unstar"]
+    stocked.post(f"/api/items/{a}/star", headers={"X-Reader-Device": "iphone"})
+    assert conn.execute("SELECT device FROM events ORDER BY rowid DESC").fetchone()[0] == "iphone"
     assert stocked.post(f"/api/items/{a}/explode").status_code == 422
     assert stocked.post("/api/items/nope/archive").status_code == 404
     assert stocked.get("/api/items/nope").status_code == 404

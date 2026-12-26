@@ -24,7 +24,7 @@ M1 = all P0 requirements in the PRD. P1 (PWA install, Obsidian export, paper cha
 
 - **Ingestion:** feeds only discover URLs. Always fetch the original page, archive raw HTML in the BlobStore, extract (trafilatura -> readability -> per-source CSS selector), validate, then fall back to feed content, then summary only. Never trust feed bodies as the article.
 - **Politeness:** >= 2 s between requests per host, obey robots.txt, conditional GET, max 3 tries with backoff, identifiable User-Agent.
-- **Dedupe key:** normalized canonical URL (after redirects and `rel=canonical`).
+- **Dedupe key:** normalized canonical URL (after redirects and `rel=canonical`). Then: exactly the same title from another source within 7 days. Never fuzzy titles; they are mostly part 1 / part 2.
 - **Paragraph ids:** `p<index>-<sha1(text)[:8]>`. Highlights point at these. Don't change the scheme without a migration plan.
 - **Text rule:** a paragraph's `text` is exactly the textContent of its HTML, so highlight offsets match the browser. Whitespace is collapsed in the HTML itself (`normalize.py`).
 - **Images:** downloaded into the BlobStore after the article is stored (`images` table). `content_html` keeps the original address, which is the fallback when a download fails.
@@ -55,9 +55,17 @@ reader images                            # download article images still missing
 reader reextract                         # after changing extraction rules: redo from archived HTML, no network
 ```
 
+## Deployment and secrets
+
+`infra/` holds the AWS setup (design: `docs/DESIGN-M1-DEPLOY.md`, steps: `infra/README.md`). The repo is public:
+
+- Never write account ids, resource ids, tailnet names, emails or credentials into a file git tracks, a commit message or a PR. Local settings go in `infra/.env`.
+- Run once per clone: `git config core.hooksPath .githooks`. The hook and CI run `scripts/check_secrets.py`. If it stops you, remove the value; don't bypass it.
+- Creating, changing or deleting AWS resources needs Ye's go-ahead each time.
+
 ## Immediate next step
 
-The first live run is done (results in `docs/HANDOFF.md`). M1 weekend 2 is done too (design: `docs/DESIGN-M1-WEB.md`). Next is M1 weekend 3, the deployment; discuss the design with Ye first. When a source later shows `summary_only`, `too_short`, `shorter_than_expected` or a failed discover, inspect the archived raw HTML, then fix it in `config/sources.yaml` (selector / link_pattern / filter) or in the extractor, and add a test that reproduces it.
+The first live run is done (results in `docs/HANDOFF.md`). M1 weekend 2 is done too (design: `docs/DESIGN-M1-WEB.md`). M1 weekend 3 (deployment) has its code; it goes live once Ye has the AWS and Tailscale accounts. When a source later shows `summary_only`, `too_short`, `shorter_than_expected` or a failed discover, inspect the archived raw HTML, then fix it in `config/sources.yaml` (selector / link_pattern / filter) or in the extractor, and add a test that reproduces it.
 
 ## Parallel worktrees (Orca)
 

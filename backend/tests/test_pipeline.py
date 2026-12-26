@@ -1,7 +1,9 @@
 """End to end through the pipeline with a fake network."""
 import json
+from datetime import datetime, timedelta, timezone
 
 from reader import db, sources
+from reader.cli import DEFAULT_SOURCES
 from reader.ingest.fetch import Response
 
 from conftest import SENTENCES, add_source, article_html, rss, teaser_html
@@ -274,3 +276,28 @@ def test_sync_disables_removed_sources(conn):
     result = sources.sync(conn, [{"slug": "a", "name": "A", "adapter": "rss", "tier": "blog", "url": "https://a/f"}])
     assert result == {"synced": 1, "disabled": 1}
     assert [s["slug"] for s in db.list_sources(conn)] == ["a"]
+
+
+def test_same_title_from_another_source_is_a_duplicate(pipeline, conn, net):
+    title = "Rapidly scaling storage"
+    def add(slug, title, date):
+        url = f"https://{slug}.test/p"
+        add_source(conn, slug, f"https://{slug}.test/feed")
+        net.routes[f"https://{slug}.test/feed"] = rss([{"title": title, "link": url, "date": date}])
+        net.routes[url] = article_html(title)
+        return pipeline.run([slug])[0]
+    day = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    assert add("first", title, day).added == 1
+    assert add("mirror", "Rapidly Scaling: Storage!", day + timedelta(days=3)).duplicates == 1
+    assert add("part-two", title + " (Part II)", day).added == 1       # similar is not the same
+    assert add("later", title, day + timedelta(days=30)).added == 1    # a yearly series, say
+    net.routes["https://mine.test/p"] = article_html(title)
+    assert pipeline.import_url("https://mine.test/p")[0] == "ok"       # imports are deliberate
+
+
+def test_opml_export_reads_back(tmp_path):
+    listed = sources.load(DEFAULT_SOURCES)
+    xml, skipped = sources.to_opml(listed)
+    back = {s["url"] for s in sources.from_opml(xml)["sources"]}
+    assert back == {u for s in listed if s["adapter"] == "rss" for u in (s.get("config") or {}).get("feed_urls") or [s["url"]]}
+    assert set(skipped) == {s["name"] for s in listed if s["adapter"] == "category_page"}
