@@ -1,6 +1,6 @@
 #!/bin/bash
 # Runs on the server, after server-setup.sh; sent there by deploy.sh.
-set -euo pipefail
+set -Eeuo pipefail
 trap 'echo "Release failed at line $LINENO" >&2' ERR
 cd /opt/reader
 mountpoint -q /data

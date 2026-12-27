@@ -22,8 +22,10 @@ remote=$({
   sed "s/@VOLUME_ID@/$volume/" server-setup.sh
   sed "s/@VERSION@/$version/; s|@COMPOSE@|$(base64 < compose.yaml | tr -d '\n')|" server-deploy.sh
 } | gzip -9 | base64 | tr -d '\n')
+# From a file, not a pipe: docker would read the rest of the script as its input.
+run="echo $remote | base64 -d | gunzip > /run/reader-deploy.sh && bash /run/reader-deploy.sh < /dev/null"
 command=$(aws ssm send-command --instance-ids "$server" --document-name AWS-RunShellScript --timeout-seconds 600 \
-  --parameters "commands=[\"echo $remote | base64 -d | gunzip | bash\"],executionTimeout=[\"1200\"]" --query Command.CommandId --output text)
+  --parameters "commands=[\"$run\"],executionTimeout=[\"1200\"]" --query Command.CommandId --output text)
 status=Pending
 while [[ $status =~ ^(Pending|InProgress|Delayed)$ ]]; do
   sleep 3

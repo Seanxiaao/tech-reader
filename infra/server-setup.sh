@@ -1,7 +1,7 @@
 #!/bin/bash
 # Brings the server to the state it should be in. deploy.sh runs it there before every release,
 # so it must be safe to run again: a change here needs no new server.
-set -euo pipefail
+set -Eeuo pipefail
 trap 'echo "Server setup failed at line $LINENO" >&2' ERR
 export DEBIAN_FRONTEND=noninteractive
 cloud-init status --wait >/dev/null || true
@@ -11,7 +11,7 @@ cloud-init status --wait >/dev/null || true
 # table or volume manager; a new encrypted disk is not all zeros, so its bytes say nothing.
 format_if_empty() { # disk
   local found
-  found=$(wipefs --no-act "$1") # fails, and stops everything, if the disk cannot be read
+  found=$(wipefs --no-act "$1") || return 1 # cannot be read
   if [ -z "$found" ]; then
     echo "Formatting the empty data disk"
     mkfs.ext4 -q -L reader-data "$1"
