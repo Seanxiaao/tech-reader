@@ -61,7 +61,7 @@ reader reextract                         # after changing extraction rules: redo
 
 - Never write account ids, resource ids, tailnet names, emails or credentials into a file git tracks, a commit message or a PR. Local settings go in `infra/.env`.
 - Run once per clone: `git config core.hooksPath .githooks`. The hook and CI run `scripts/check_secrets.py`. If it stops you, remove the value; don't bypass it.
-- AWS is changed only through CDK, by the `deploy` job in CI, after Ye approves it on the `production` environment. Agents never approve it. `infra/stack.sh deploy account` (roles, budget) runs from the Mac and needs Ye's go-ahead each time.
+- AWS is changed only through CDK, by the `deploy` job in CI. A merge to `main` is released on its own once the integration test passes; changes to AWS resources, the data disk or the pipeline wait for Ye on the `aws-changes` environment. Agents never approve it, and merge only when Ye says so. `infra/stack.sh deploy account` (roles, budget) runs from the Mac and needs Ye's go-ahead each time.
 
 ## Immediate next step
 

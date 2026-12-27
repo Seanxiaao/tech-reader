@@ -89,18 +89,16 @@ jobs:
       IMAGE: ghcr.io/seanxiaao/tech-reader:${{ github.sha }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
       - run: docker build --label "org.opencontainers.image.source=https://github.com/${{ github.repository }}" -t "$IMAGE" .
-      - name: Run it the way the server does
+      # On a library made by the version before this one, if its image exists.
+      - name: Integration test
         run: |
-          sudo install -d -o 1000 -g 1000 /data/reader
-          export READER_VERSION=${{ github.sha }}
-          compose="docker compose -f infra/compose.yaml"
-          $compose run --rm -T worker reader sources sync
-          $compose up -d --wait --wait-timeout 90 web
-          curl -fsS http://127.0.0.1:8000/api/counts
-          curl -fsS http://127.0.0.1:8000/ | grep -q 'id="root"'
-          curl -fsS http://127.0.0.1:8000/api/sources | grep -q stripe
-          $compose down
+          sudo install -d -o 1001 -g 1001 -m 777 /data/reader
+          before=$(git rev-parse HEAD^1)
+          docker pull -q "ghcr.io/seanxiaao/tech-reader:$before" || before=""
+          python3 infra/integration_test.py "$GITHUB_SHA" "$before"
       - name: Only code in the image
         run: |
           docker run --rm "$IMAGE" find /app /data -not -path '*/reader.egg-info*' -type f \
@@ -111,11 +109,47 @@ jobs:
           echo "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
           docker push "$IMAGE"
 
-  # Waits for Ye's approval on the "production" environment, then updates AWS and the server.
-  # Logs in with a short-lived identity token; no AWS key is stored. Logs are public: see redact().
-  deploy:
+  # Changes to AWS resources, the data disk or this pipeline wait for Ye. Everything else is
+  # released as soon as the tests pass.
+  changes:
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
     needs: [image]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      deployments: read
+    outputs:
+      review: ${{ steps.check.outputs.review }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: check
+        run: |
+          review=$(infra/needs-review.sh)
+          echo "review=$review" | tee -a "$GITHUB_OUTPUT"
+
+  aws-review:
+    if: needs.changes.outputs.review != 'false'
+    needs: [changes]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: aws-changes
+    permissions: {}
+    steps:
+      - run: echo "Approved"
+
+  # Updates AWS, then the server, which goes back to the previous version if the new one fails.
+  # Logs in with a short-lived identity token; no AWS key is stored. Logs are public: see redact().
+  deploy:
+    if: >-
+      !cancelled() && needs.changes.result == 'success' &&
+      (needs.aws-review.result == 'success' ||
+       needs.aws-review.result == 'skipped' && needs.changes.outputs.review == 'false')
+    needs: [changes, aws-review]
     runs-on: ubuntu-latest
     timeout-minutes: 45
     environment: production
@@ -139,3 +173,34 @@ jobs:
       - run: infra/stack.sh diff
       - run: infra/stack.sh deploy
       - run: infra/deploy.sh "$GITHUB_SHA"
+
+  # An issue assigned to Ye, which GitHub sends by email and to the phone. Closed by the next success.
+  notify:
+    if: always() && github.ref == 'refs/heads/main' && github.event_name == 'push'
+    needs: [secrets, infra, backend, web, image, changes, aws-review, deploy]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      FAILED: ${{ contains(needs.*.result, 'failure') }}
+      DEPLOYED: ${{ needs.deploy.result == 'success' }}
+      JOBS: ${{ toJSON(needs) }}
+      RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - run: |
+          open=$(gh issue list --label release-failed --state open --json number --jq '.[0].number // empty')
+          if [ "$FAILED" = true ]; then
+            failed=$(jq -r '[to_entries[] | select(.value.result == "failure") | .key] | join(", ")' <<< "$JOBS")
+            text="Commit ${GITHUB_SHA:0:7} was not released. Failed: **$failed**. The log says why, and whether the server went back to the previous version: $RUN"
+            if [ -n "$open" ]; then
+              gh issue comment "$open" --body "$text"
+            else
+              gh label create release-failed --color B60205 --description "A merge that did not reach the server" --force
+              gh issue create --title "Release failed: $failed" --body "$text" --label release-failed --assignee "$GITHUB_REPOSITORY_OWNER"
+            fi
+          elif [ "$DEPLOYED" = true ] && [ -n "$open" ]; then
+            gh issue close "$open" --comment "Released ${GITHUB_SHA:0:7}: $RUN"
+          fi

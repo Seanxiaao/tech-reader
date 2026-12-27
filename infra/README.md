@@ -8,13 +8,17 @@ Design and reasons: `docs/DESIGN-M1-DEPLOY.md`. Nothing here holds account ids o
 2. **Tailscale:** an account, the app on the Mac and the iPhone, and MagicDNS and HTTPS turned on in the admin console.
 3. `cp infra/.env.example infra/.env` and fill it in. Git ignores it.
 4. `infra/stack.sh diff account`, read it, then `infra/stack.sh deploy account`: the role GitHub Actions deploys with, and the budget alert.
-5. On GitHub, make an environment `production`: yourself as required reviewer, only the branch `main`, and a secret `AWS_ACCOUNT_ID`.
-6. Merge to `main` and approve the deployment. The first one creates the server.
+5. On GitHub, make two environments, both for the branch `main` only: `production` with a secret `AWS_ACCOUNT_ID`, and `aws-changes` with yourself as required reviewer.
+6. Merge to `main` and approve. The first one creates the server.
 7. `infra/shell.sh`, then on the server `sudo reader-join` and open the link it prints. In the Tailscale admin console, disable key expiry for `reader`. Run the deployment again, so that the reader accepts its new name.
 
 ## Every release
 
-Merge to `main`. CI tests, publishes the image and waits; approve it under Actions. It updates AWS with CDK, then the server. Its logs are public, so the scripts hide account and resource ids.
+Merge to `main`. CI runs the integration test (`integration_test.py`: the new version on a library made by the current one), publishes the image and releases it: AWS with CDK, then the server. If the new version does not start there, the server goes back to the previous one.
+
+- **A failure** stops the release and opens an issue labelled `release-failed`, assigned to you. The next successful release closes it.
+- **Changes to AWS resources, the data disk or the pipeline** (`needs-review.sh` has the list) wait for your approval under Actions, environment `aws-changes`.
+- Logs are public, so the scripts hide account and resource ids.
 
 To roll back at once: `infra/deploy.sh <older commit>` on the Mac.
 
