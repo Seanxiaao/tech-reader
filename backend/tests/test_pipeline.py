@@ -301,3 +301,19 @@ def test_opml_export_reads_back(tmp_path):
     back = {s["url"] for s in sources.from_opml(xml)["sources"]}
     assert back == {u for s in listed if s["adapter"] == "rss" for u in (s.get("config") or {}).get("feed_urls") or [s["url"]]}
     assert set(skipped) == {s["name"] for s in listed if s["adapter"] == "category_page"}
+
+
+def test_refused_page_uses_the_full_text_in_the_feed(pipeline, conn, net):
+    add_source(conn, "blog", FEED)
+    whole = "".join(f"<p>Part {i}. {' '.join(SENTENCES)}</p>" for i in range(4)) + '<img src="https://blog.test/a.png">'
+    net.routes[FEED] = rss([{"title": "Whole post", "link": "https://blog.test/whole?source=rss", "content": whole},
+                            {"title": "Teaser only", "link": "https://blog.test/teaser"}])
+    net.routes["https://blog.test/whole?source=rss"] = net.routes["https://blog.test/teaser"] = (403, "", {})
+    report = pipeline.run(["blog"])[0]
+    assert (report.added, report.failed) == (1, 1)                     # a teaser is no article; tried again later
+    item = conn.execute("SELECT * FROM items").fetchone()
+    assert (item["content_source"], item["canonical_url"]) == ("feed", "https://blog.test/whole")
+    assert item["raw_blob_key"] is None and SENTENCES[0] in item["content_text"]
+    assert conn.execute("SELECT COUNT(*) FROM images").fetchone()[0] == 1
+    assert pipeline.reextract() == {}
+    assert pipeline.run(["blog"])[0].added == 0
