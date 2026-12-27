@@ -65,7 +65,9 @@ Mac / iPhone ──Tailscale（加密）──► EC2 t4g.micro，Ubuntu 24.04
 
 ```
 合并到 main → GitHub Actions 跑测试 → 构建 ARM 镜像 → 推送到 GHCR
-→ 等你在 GitHub 上批准 → CDK 更新 AWS → 通过 SSM 让服务器拉取新镜像并重启 → 检查 /api/counts
+→ 集成测试：先用现在的版本建一个文章库，再换上新版本，抓取、阅读、高亮、搜索、重启都要正常
+→ 自动发布：CDK 更新 AWS → 服务器换上新版本并检查 → 不正常就自动换回旧版本
+→ 任何一步失败：停止发布，开一个 GitHub issue 通知 Ye
 ```
 
 - 镜像按 commit 编号，回滚就是 `infra/deploy.sh <旧 commit>`。
@@ -98,7 +100,7 @@ Mac / iPhone ──Tailscale（加密）──► EC2 t4g.micro，Ubuntu 24.04
 ## 9. 已决定（2026-12-26）
 
 1. **HTTPS：** 启用。证书记录是公开的，别人能查到 `reader.<tailnet>.ts.net` 这个名字，但访问不了。
-2. **发布：** 走 CI/CD（2026-12-26 改，原来是在 Mac 上手动运行）。合并到 main 后，GitHub Actions 测试、构建镜像，等 Ye 在 GitHub 上批准，再用 CDK 更新 AWS 并发布程序。GitHub 用 OIDC 换取短期身份，不保存 AWS 密钥。
+2. **发布：** 走 CI/CD（2026-12-26 改，原来是在 Mac 上手动运行）。合并到 main 后，GitHub Actions 测试、构建镜像，再用 CDK 更新 AWS 并发布程序。集成测试通过就自动发布，失败时通知 Ye（2026-12-27）；只有改动 AWS 资源、数据盘设置或发布流程本身时，才等 Ye 在 `aws-changes` 环境上批准。GitHub 用 OIDC 换取短期身份，不保存 AWS 密钥。
 3. **镜像：** 公开放在 GHCR，里面只有代码。
 4. **数据正本：** 上线后以服务器为准，本机数据只作备份和测试，两边不同步。
 5. **标题去重：** 标题规范化后完全相同、来源不同、发布时间相差 7 天以内才算重复，手动导入不受限制。不用相似度：现有 229 篇里相似度 ≥ 0.85 的 5 对全是误判，例如同一篇文章的上下两部分。
