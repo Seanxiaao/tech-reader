@@ -15,9 +15,15 @@ online() {
 for _ in $(seq 60); do online && break; sleep 5; done # a new server takes a few minutes
 online || { echo "The server does not answer." >&2; exit 1; }
 
-remote=$(sed "s/@VERSION@/$version/; s|@COMPOSE@|$(base64 < compose.yaml | tr -d '\n')|" server-deploy.sh | base64 | tr -d '\n')
-command=$(aws ssm send-command --instance-ids "$server" --document-name AWS-RunShellScript --timeout-seconds 120 \
-  --parameters "commands=[\"echo $remote | base64 -d | bash\"],executionTimeout=[\"1200\"]" --query Command.CommandId --output text)
+volume=$(aws ec2 describe-instances --instance-ids "$server" --output text \
+  --query "Reservations[0].Instances[0].BlockDeviceMappings[?DeviceName=='/dev/sdf'].Ebs.VolumeId | [0]")
+[[ $volume =~ ^vol-[0-9a-f]+$ ]] || { echo "The data disk is not attached." >&2; exit 1; }
+remote=$({
+  sed "s/@VOLUME_ID@/$volume/" server-setup.sh
+  sed "s/@VERSION@/$version/; s|@COMPOSE@|$(base64 < compose.yaml | tr -d '\n')|" server-deploy.sh
+} | gzip -9 | base64 | tr -d '\n')
+command=$(aws ssm send-command --instance-ids "$server" --document-name AWS-RunShellScript --timeout-seconds 600 \
+  --parameters "commands=[\"echo $remote | base64 -d | gunzip | bash\"],executionTimeout=[\"1200\"]" --query Command.CommandId --output text)
 status=Pending
 while [[ $status =~ ^(Pending|InProgress|Delayed)$ ]]; do
   sleep 3

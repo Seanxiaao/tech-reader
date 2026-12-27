@@ -1,7 +1,5 @@
 """The server and what it needs. No account ids, addresses or names of people belong in this file:
 the repository is public. See docs/DESIGN-M1-DEPLOY.md."""
-from pathlib import Path
-
 from aws_cdk import CfnOutput, RemovalPolicy, Size, Stack, Tags
 from aws_cdk import aws_dlm as dlm
 from aws_cdk import aws_ec2 as ec2
@@ -34,11 +32,11 @@ class ReaderStack(Stack):
         Tags.of(data).add("Name", f"{NAME}-data")
         Tags.of(data).add("Backup", NAME)
 
-        init = (Path(__file__).parent / "server-init.sh").read_text().replace("@VOLUME_ID@", data.volume_id)
+        # No first-boot script: deploy.sh sets the server up, and keeps it that way.
         server = ec2.Instance(
             self, "Server", vpc=vpc, vpc_subnets=ec2.SubnetSelection(subnets=[subnet]),
             instance_type=ec2.InstanceType("t4g.micro"),
-            machine_image=ec2.MachineImage.generic_linux({"us-west-2": UBUNTU_AMI}, user_data=ec2.UserData.custom(init)),
+            machine_image=ec2.MachineImage.generic_linux({"us-west-2": UBUNTU_AMI}),
             # Containers are one network hop further away than the server itself, so an imported page
             # can never lead to its AWS credentials.
             http_tokens=ec2.HttpTokens.REQUIRED, http_put_response_hop_limit=1,

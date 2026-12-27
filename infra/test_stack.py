@@ -94,7 +94,7 @@ def test_deploying_cannot_widen_its_own_permissions(account):
 
 def test_public_logs_hide_identifiers():
     function = re.search(r"^redact\(\) \{.*?^\}", Path(__file__).with_name("common.sh").read_text(), re.S | re.M)[0]
-    secret = ["123456789" + "012", "i-" + "0123456789abcdef0", "vol-" + "0123456789abcdef0", "a.b@mail.example",
+    secret = ["123456789" + "012", "i-" + "0123456789abcdef0", "vol-" + "0123456789abcdef0", "vol" + "0123456789abcdef0", "a.b@mail.example",
               "reader.tail1234" + ".ts.net", "10.1.2.3"]
     out = subprocess.run(["bash", "-c", function + "\nredact"], input=" ".join(secret) + " aws-cdk@2 ready",
                          text=True, capture_output=True, check=True).stdout
