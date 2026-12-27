@@ -25,7 +25,7 @@ Still open:
 1. ~~**Live run.**~~ Done, see above.
 2. ~~**Push**~~ to `github.com/Seanxiaao/tech-reader`: done. Ask Ye about adding an MIT LICENSE.
 3. ~~**M1 weekend 2:**~~ done: API and web reader, see `docs/DESIGN-M1-WEB.md`. Items with highlights are skipped by `reader reextract`, because the highlights point at their current paragraph ids.
-4. **M1 weekend 3:** CDK deploy (see CLAUDE.md), then re-run all sources from EC2, because the server's IP may be treated differently from a home connection.
+4. ~~**M1 weekend 3:**~~ done: live on AWS since 2026-12-27, see `infra/README.md`. From the server, 21 of 23 sources worked at once; Netflix refuses its pages (its feed is used instead) and Blogspot limits the rate. What comes next is in `docs/TODO.md`.
 
 ## Working agreements with Ye
 
