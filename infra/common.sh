@@ -22,7 +22,7 @@ server_id() {
 
 # CI logs are public: hide account ids, resource ids, addresses and tailnet names.
 redact() {
-  sed -E -e 's/[0-9]{12}/<account>/g' -e 's/([a-z]+)-[0-9a-f]{17}/<\1>/g' \
+  sed -E -e 's/[0-9]{12}/<account>/g' -e 's/([a-z]+)-?[0-9a-f]{17}/<\1>/g' \
     -e 's/[A-Za-z0-9._+-]+@[A-Za-z0-9-]+\.[A-Za-z0-9.-]+/<email>/g' -e 's/[A-Za-z0-9.-]+\.ts\.net/<tailnet>/g' \
     -e 's/[0-9]{1,3}(\.[0-9]{1,3}){3}/<ip>/g'
 }

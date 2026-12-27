@@ -33,6 +33,7 @@ jobs:
       - run: pip install -r requirements.txt
       - run: python -m pytest -q
       - run: shellcheck -x *.sh ../.githooks/pre-commit
+      - run: sudo ./test-disk.sh
       - run: READER_VERSION=x docker compose -f compose.yaml config -q
 
   backend:

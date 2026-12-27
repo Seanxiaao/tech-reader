@@ -1,8 +1,7 @@
 #!/bin/bash
-# Runs on the server; sent there by deploy.sh.
-set -euo pipefail
-for _ in $(seq 120); do [ -f /opt/reader/ready ] && break; sleep 5; done # first boot installs packages
-[ -f /opt/reader/ready ] || { echo "First boot is not finished; see /var/log/cloud-init-output.log" >&2; exit 1; }
+# Runs on the server, after server-setup.sh; sent there by deploy.sh.
+set -Eeuo pipefail
+trap 'echo "Release failed at line $LINENO" >&2' ERR
 cd /opt/reader
 mountpoint -q /data
 echo "@COMPOSE@" | base64 -d > compose.yaml
