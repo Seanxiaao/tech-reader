@@ -194,7 +194,12 @@ class Pipeline:
         if known:
             return "duplicate", known["id"]
 
-        resp = self.fetcher.get(d.url)                       # follows redirects (e.g. DeepMind -> blog.google)
+        try:
+            resp = self.fetcher.get(d.url)                   # follows redirects (e.g. DeepMind -> blog.google)
+        except Refused:                                      # Netflix (Medium) turns servers away: HTTP 403
+            if not ex.is_full_text(d.feed_html):
+                raise
+            return self._ingest_from_feed(source, d, state)
         page_html = resp.text
         meta = ex.page_meta(page_html)
         canonical = normalize_url(urljoin(resp.url, meta.canonical_url) if meta.canonical_url else resp.url)
@@ -247,6 +252,26 @@ class Pipeline:
         db.add_images(self.conn, image_urls(content.fields["content_html"]))
         source_kind = content.fields["content_source"]
         return (result.status if source_kind == "extracted" else source_kind), item_id
+
+    def _ingest_from_feed(self, source: dict, d: Discovered, state: str) -> tuple[str, str]:
+        """The site refuses the page, but published the whole article in its feed. There is no page
+        to archive, so `reextract` leaves these alone."""
+        known = db.same_title(self.conn, d.title or "", source["id"], d.published_at)
+        if known:
+            return "duplicate", known["id"]
+        content = self._content("<html></html>", d.url, summary=d.summary, description=None,
+                                feed_html=d.feed_html, selector=None)
+        now, url = db.now_iso(), normalize_url(d.url)
+        item_id = db.insert_item(self.conn, {
+            "source_id": source["id"], "url": d.url, "canonical_url": url, "title": d.title or url,
+            "author": d.author, "published_at": d.published_at, "discovered_at": now, "fetched_at": now,
+            "raw_blob_key": None, **content.fields, "state": state,
+            "lang": "en",                                    # every feed we follow is in English (sources.yaml)
+            "meta": {"attempts": content.result.attempts, "warning": "page_refused", "content_url": d.url,
+                     "categories": d.categories},
+        }, _paragraphs(content.blocks))
+        db.add_images(self.conn, image_urls(content.fields["content_html"]))
+        return content.fields["content_source"], item_id
 
     def _content(self, page: str, url: str, *, summary: str | None, description: str | None,
                  feed_html: str | None, selector: str | None, abstract: bool = False) -> Content:
