@@ -65,12 +65,13 @@ Mac / iPhone ──Tailscale（加密）──► EC2 t4g.micro，Ubuntu 24.04
 
 ```
 合并到 main → GitHub Actions 跑测试 → 构建 ARM 镜像 → 推送到 GHCR
-你在 Mac 上运行 infra/deploy.sh → 通过 SSM 让服务器拉取新镜像并重启 → 检查 /api/counts
+→ 等你在 GitHub 上批准 → CDK 更新 AWS → 通过 SSM 让服务器拉取新镜像并重启 → 检查 /api/counts
 ```
 
 - 镜像按 commit 编号，回滚就是 `infra/deploy.sh <旧 commit>`。
 - 镜像里只有代码，没有数据和密钥。
-- GitHub 里不保存 AWS 凭证。
+- GitHub 里不保存 AWS 密钥，只存账号 ID（加密的 environment secret）。部署身份只认本仓库的 `production` 环境，只能改 `TechReader` 这一套资源，不能给自己加权限。
+- 身份和费用提醒在另一套 `TechReaderAccount` 里，只从 Mac 部署一次：`infra/stack.sh deploy account`。
 
 ## 6. 上线步骤
 
@@ -97,7 +98,7 @@ Mac / iPhone ──Tailscale（加密）──► EC2 t4g.micro，Ubuntu 24.04
 ## 9. 已决定（2026-12-26）
 
 1. **HTTPS：** 启用。证书记录是公开的，别人能查到 `reader.<tailnet>.ts.net` 这个名字，但访问不了。
-2. **发布：** 手动运行一条命令，GitHub 不需要任何 AWS 权限。
+2. **发布：** 走 CI/CD（2026-12-26 改，原来是在 Mac 上手动运行）。合并到 main 后，GitHub Actions 测试、构建镜像，等 Ye 在 GitHub 上批准，再用 CDK 更新 AWS 并发布程序。GitHub 用 OIDC 换取短期身份，不保存 AWS 密钥。
 3. **镜像：** 公开放在 GHCR，里面只有代码。
 4. **数据正本：** 上线后以服务器为准，本机数据只作备份和测试，两边不同步。
 5. **标题去重：** 标题规范化后完全相同、来源不同、发布时间相差 7 天以内才算重复，手动导入不受限制。不用相似度：现有 229 篇里相似度 ≥ 0.85 的 5 对全是误判，例如同一篇文章的上下两部分。

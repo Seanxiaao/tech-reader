@@ -7,14 +7,16 @@ Design and reasons: `docs/DESIGN-M1-DEPLOY.md`. Nothing here holds account ids o
 1. **AWS account:** turn on MFA for the root user. Then sign in on the Mac with short-lived credentials: AWS CLI 2.32 or newer, `aws login`. Don't create access keys. Install the [Session Manager plugin](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-install-plugin.html).
 2. **Tailscale:** an account, the app on the Mac and the iPhone, and MagicDNS and HTTPS turned on in the admin console.
 3. `cp infra/.env.example infra/.env` and fill it in. Git ignores it.
-4. `infra/stack.sh diff`, read it, then `infra/stack.sh deploy`.
-5. `infra/shell.sh`, then on the server `sudo reader-join` and open the link it prints. In the Tailscale admin console, disable key expiry for `reader`.
-6. The first published image is private: on GitHub, open the package `tech-reader` and make it public.
-7. `infra/deploy.sh`
+4. `infra/stack.sh diff account`, read it, then `infra/stack.sh deploy account`: the role GitHub Actions deploys with, and the budget alert.
+5. On GitHub, make an environment `production`: yourself as required reviewer, only the branch `main`, and a secret `AWS_ACCOUNT_ID`.
+6. Merge to `main` and approve the deployment. The first one creates the server.
+7. `infra/shell.sh`, then on the server `sudo reader-join` and open the link it prints. In the Tailscale admin console, disable key expiry for `reader`. Run the deployment again, so that the reader accepts its new name.
 
 ## Every release
 
-Merge to `main`, wait for CI to publish the image, then `infra/deploy.sh`. To roll back: `infra/deploy.sh <older commit>`.
+Merge to `main`. CI tests, publishes the image and waits; approve it under Actions. It updates AWS with CDK, then the server. Its logs are public, so the scripts hide account and resource ids.
+
+To roll back at once: `infra/deploy.sh <older commit>` on the Mac.
 
 ## Moving the library to the server
 

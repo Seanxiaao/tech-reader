@@ -3,7 +3,6 @@ the repository is public. See docs/DESIGN-M1-DEPLOY.md."""
 from pathlib import Path
 
 from aws_cdk import CfnOutput, RemovalPolicy, Size, Stack, Tags
-from aws_cdk import aws_budgets as budgets
 from aws_cdk import aws_dlm as dlm
 from aws_cdk import aws_ec2 as ec2
 from aws_cdk import aws_iam as iam
@@ -16,7 +15,7 @@ NAME = "tech-reader"
 
 
 class ReaderStack(Stack):
-    def __init__(self, scope: Construct, id: str, *, budget_email: str, **kwargs) -> None:
+    def __init__(self, scope: Construct, id: str, **kwargs) -> None:
         super().__init__(scope, id, **kwargs)
 
         vpc = ec2.Vpc(self, "Vpc", max_azs=1, nat_gateways=0, subnet_configuration=[
@@ -65,17 +64,5 @@ class ReaderStack(Stack):
                        name="daily", copy_tags=True,
                        create_rule=policy.CreateRuleProperty(interval=24, interval_unit="HOURS", times=["10:00"]),
                        retain_rule=policy.RetainRuleProperty(count=14))]))
-
-        def warn(kind: str, percent: int) -> budgets.CfnBudget.NotificationWithSubscribersProperty:
-            return budgets.CfnBudget.NotificationWithSubscribersProperty(
-                notification=budgets.CfnBudget.NotificationProperty(
-                    comparison_operator="GREATER_THAN", notification_type=kind, threshold=percent,
-                    threshold_type="PERCENTAGE"),
-                subscribers=[budgets.CfnBudget.SubscriberProperty(address=budget_email, subscription_type="EMAIL")])
-
-        budgets.CfnBudget(self, "Budget", budget=budgets.CfnBudget.BudgetDataProperty(
-            budget_type="COST", time_unit="MONTHLY",
-            budget_limit=budgets.CfnBudget.SpendProperty(amount=15, unit="USD")),
-            notifications_with_subscribers=[warn("ACTUAL", 80), warn("FORECASTED", 100)])
 
         CfnOutput(self, "InstanceId", value=server.instance_id)

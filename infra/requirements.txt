@@ -1,3 +1,4 @@
-aws-cdk-lib>=2.200,<3
-constructs>=10,<11
+# Exact versions: CI runs these with access to AWS.
+aws-cdk-lib==2.279.0
+constructs==10.8.1
 pytest>=8
