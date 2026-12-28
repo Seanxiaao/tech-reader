@@ -1,6 +1,7 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { fromRange, paint } from "./anchor";
-import { api, type Action, type Article, type Highlight, type Item, type NewHighlight } from "./api";
+import { Ask } from "./Ask";
+import { api, type Action, type Article, type Chat, type Highlight, type Item, type NewHighlight } from "./api";
 import { dress } from "./content";
 import { log, useReading } from "./events";
 import { date } from "./format";
@@ -30,6 +31,9 @@ export function Reader({ id, mark, listed, onAct, onClose, onLeave, onError }: P
   const [size, setSize] = useState(() => Number(localStorage.getItem("size")) || 18);
   const [picked, setPicked] = useState<{ parts: NewHighlight[]; spot: Spot }>();
   const [editing, setEditing] = useState<{ id: string; spot: Spot }>();
+  const [canAsk, setCanAsk] = useState(false);
+  /** The open conversation; without `chat` it has not started. `key` keeps the panel when it does. */
+  const [asking, setAsking] = useState<{ key: number; parts: NewHighlight[]; chat?: Chat }>();
   const pane = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const ready = article?.id === id;
@@ -40,6 +44,7 @@ export function Reader({ id, mark, listed, onAct, onClose, onLeave, onError }: P
     setError("");
     setPicked(undefined);
     setEditing(undefined);
+    setAsking(undefined);
     api.item(id, abort.signal).then(setArticle, (e: Error) => {
       if (!abort.signal.aborted) setError(e.message);
     });
@@ -51,6 +56,9 @@ export function Reader({ id, mark, listed, onAct, onClose, onLeave, onError }: P
     pane.current?.scrollTo(0, 0);
     pane.current?.focus(); // so space and arrow keys scroll the article
   }, [ready, id]);
+  useEffect(() => {
+    api.canAsk().then((a) => setCanAsk(a.ready), () => setCanAsk(false));
+  }, []);
   const title = ready ? article.title : "";
   useEffect(() => {
     if (!title) return;
@@ -104,14 +112,20 @@ export function Reader({ id, mark, listed, onAct, onClose, onLeave, onError }: P
     };
   }, [spotBelow]);
 
-  const save = async (withNote: boolean) => {
-    // Read the selection now: `picked` is a moment behind it.
+  /** What is selected right now (`picked` is a moment behind it), and unselect it. */
+  const take = (): NewHighlight[] => {
     const sel = getSelection();
-    if (!sel || sel.isCollapsed || !content.current?.contains(sel.anchorNode)) return;
+    if (!sel || sel.isCollapsed || !content.current?.contains(sel.anchorNode)) return [];
     const parts = fromRange(content.current, sel.getRangeAt(0));
+    if (parts.length) {
+      sel.removeAllRanges();
+      setPicked(undefined);
+    }
+    return parts;
+  };
+  const save = async (withNote: boolean) => {
+    const parts = take();
     if (!parts.length) return;
-    sel.removeAllRanges();
-    setPicked(undefined);
     const known = highlights?.find((h) => h.paragraph_id === parts[0]!.paragraph_id
       && h.start === parts[0]!.start && h.end === parts[0]!.end);
     if (known && parts.length === 1) return edit(known.id);
@@ -156,7 +170,37 @@ export function Reader({ id, mark, listed, onAct, onClose, onLeave, onError }: P
     }
   };
 
-  useKeys({ h: () => void save(false), n: () => void save(true) });
+  // ---------- questions ----------
+
+  const chats = ready ? article.chats : [];
+  const openAsk = (parts: NewHighlight[], chat?: Chat) => {
+    setEditing(undefined);
+    setAsking({ key: Date.now(), parts, chat });
+  };
+  const ask = () => {
+    const parts = canAsk ? take() : [];
+    if (parts.length) openAsk(parts);
+  };
+  const closeAsk = () => {
+    setAsking(undefined);
+    pane.current?.focus({ preventScroll: true });
+  };
+  const keepChat = (chat: Chat) => {
+    setArticle((a) => (a?.id === chat.item_id
+      ? { ...a, chats: a.chats.some((c) => c.id === chat.id) ? a.chats.map((c) => (c.id === chat.id ? chat : c)) : [...a.chats, chat] } : a));
+    setAsking((now) => now && { ...now, chat });
+  };
+  const deleteChat = async (chat: Chat) => {
+    try {
+      await api.deleteChat(chat.id);
+      setArticle((a) => (a?.id === chat.item_id ? { ...a, chats: a.chats.filter((c) => c.id !== chat.id) } : a));
+      closeAsk();
+    } catch (e) {
+      onError(`没有删除：${(e as Error).message}`);
+    }
+  };
+
+  useKeys({ h: () => void save(false), n: () => void save(true), a: ask });
 
   // ---------- page ----------
 
@@ -177,7 +221,7 @@ export function Reader({ id, mark, listed, onAct, onClose, onLeave, onError }: P
   const edited = editing && highlights?.find((h) => h.id === editing.id);
 
   return (
-    <section className="reader" ref={pane} tabIndex={-1} aria-label="阅读">
+    <section className={asking ? "reader asking" : "reader"} ref={pane} tabIndex={-1} aria-label="阅读">
       <nav className="tools">
         <button onClick={onClose} title="返回列表 (Esc)">← 返回</button>
         <span className="gap" />
@@ -192,7 +236,7 @@ export function Reader({ id, mark, listed, onAct, onClose, onLeave, onError }: P
       </nav>
       {error && <p className="empty">打不开这篇文章：{error}</p>}
       {ready && !error && (
-        <div className={highlights?.length ? "page noted" : "page"}>
+        <div className={highlights?.length || chats.length ? "page noted" : "page"}>
           <article style={{ fontSize: size }} lang={article.lang ?? undefined}>
             <header>
               <h1>{article.title}</h1>
@@ -211,10 +255,17 @@ export function Reader({ id, mark, listed, onAct, onClose, onLeave, onError }: P
                   {original("primary")}
                 </div>}
           </article>
-          {!!highlights?.length && (
+          {!!(highlights?.length || chats.length) && (
             <aside className="notes" aria-label="高亮和笔记">
-              <h2>高亮 {highlights.length}</h2>
-              {inOrder(highlights).map((h) => (
+              {!!chats.length && <h2>问答 {chats.length}</h2>}
+              {chats.map((c) => (
+                <button key={c.id} onClick={() => openAsk(c.parts, c)}>
+                  <q>{c.parts.map((p) => p.text).join(" … ")}</q>
+                  <span>{c.messages[0]?.text}</span>
+                </button>
+              ))}
+              {!!highlights?.length && <h2>高亮 {highlights.length}</h2>}
+              {inOrder(highlights ?? []).map((h) => (
                 <button key={h.id} onClick={() => edit(h.id, true)}>
                   <q>{h.text}</q>
                   {h.note && <span>{h.note}</span>}
@@ -228,7 +279,12 @@ export function Reader({ id, mark, listed, onAct, onClose, onLeave, onError }: P
         <div className="popup pick" style={picked.spot} onMouseDown={(e) => e.preventDefault() /* keep the selection */}>
           <button onClick={() => void save(false)}>高亮 <kbd>h</kbd></button>
           <button onClick={() => void save(true)}>写笔记 <kbd>n</kbd></button>
+          {canAsk && <button onClick={ask}>问 AI <kbd>a</kbd></button>}
         </div>
+      )}
+      {asking && (
+        <Ask key={asking.key} item={id} parts={asking.parts} chat={asking.chat} enabled={canAsk}
+          onSaved={keepChat} onDelete={(c) => void deleteChat(c)} onClose={closeAsk} />
       )}
       {edited && (
         <NoteEditor key={edited.id} highlight={edited} spot={editing.spot} onClose={closeEditor}

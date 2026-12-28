@@ -22,6 +22,10 @@ Merge to `main`. CI runs the integration test (`integration_test.py`: the new ve
 
 To roll back at once: `infra/deploy.sh <older commit>` on the Mac.
 
+## Asking the AI on the server
+
+`infra/chatgpt.sh` signs the server in to your ChatGPT plan: the browser opens on the Mac, and the result goes to the server over Tailscale. The server needs a sign-in of its own, because each renewal replaces the token. Run it again when the reader says that the sign-in has ended, or after replacing the server.
+
 ## Moving the library to the server
 
 First let the empty server fetch every source, and compare with the Mac: `sudo docker compose -f /opt/reader/compose.yaml run --rm worker reader ingest --force`, then `reader stats`. A site may refuse cloud addresses.

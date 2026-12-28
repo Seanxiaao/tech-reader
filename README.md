@@ -23,6 +23,8 @@ backend/reader/
     pipeline.py  discover -> fetch original -> archive raw HTML -> extract -> store
   blobstore.py   raw HTML / PDFs (local folder now, S3 later)
   sources.py     config/sources.yaml <-> database, OPML import
+  ask.py         questions about a passage: prompt, conversations
+  chatgpt.py     answers from the user's ChatGPT plan (sign-in, tokens, streaming)
   service.py     what the reader can do: list, file, highlight, search, log events
   api/           FastAPI routes and request safety; also serves web/dist
   cli.py         `reader` command
@@ -54,3 +56,19 @@ reader stats                            # what came in, by source and extraction
 reader import https://example.com/post  # manual import (lands in "later")
 reader worker                           # keep running, fetching sources when due
 ```
+
+## Ask about a passage
+
+Select text in an article and press `a`. The answer comes from an OpenAI model and counts against your own ChatGPT Plus or Pro plan ([Sign in with ChatGPT](https://developers.openai.com/siwc/token-sharing-open-source)); there is no API key.
+
+```bash
+reader chatgpt sign-in     # once, in the browser on this computer
+reader chatgpt models      # what your account offers; choose one with READER_CHATGPT_MODEL
+reader chatgpt sign-out
+```
+
+Each question sends the article's text, the passage and the conversation to OpenAI. The sign-in is stored in `~/.config/tech-reader/chatgpt.json`, readable only by you. Until you sign in, the button is not shown.
+
+## License
+
+[MIT](LICENSE). It covers this code, not the articles it fetches.

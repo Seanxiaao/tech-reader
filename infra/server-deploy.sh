@@ -6,6 +6,7 @@ cd /opt/reader
 [ ! -f .env ] || cp .env .env.previous
 [ ! -f compose.yaml ] || cp compose.yaml compose.previous.yaml
 mountpoint -q /data
+install -d -o 1000 -g 1000 -m 700 private # see infra/chatgpt.sh
 echo "@COMPOSE@" | base64 -d > compose.yaml
 # Empty until reader-join has been run; then only this machine's tailnet name is let in.
 name=$(tailscale status --json 2>/dev/null | jq -r '.Self.DNSName // "" | rtrimstr(".")' || true)

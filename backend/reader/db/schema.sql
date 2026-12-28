@@ -97,6 +97,30 @@ CREATE TABLE IF NOT EXISTS highlights (
 );
 CREATE INDEX IF NOT EXISTS highlights_item ON highlights(item_id) WHERE deleted_at IS NULL;
 
+-- Questions to the model about a passage, with its answers.
+CREATE TABLE IF NOT EXISTS chats (
+  id          TEXT PRIMARY KEY,
+  item_id     TEXT NOT NULL REFERENCES items(id),
+  parts_json  TEXT NOT NULL,                 -- [{paragraph_id, start, end, text}], as in highlights
+  created_at  TEXT NOT NULL,
+  updated_at  TEXT NOT NULL,
+  deleted_at  TEXT
+);
+CREATE INDEX IF NOT EXISTS chats_item ON chats(item_id) WHERE deleted_at IS NULL;
+
+CREATE TABLE IF NOT EXISTS chat_messages (
+  id          TEXT PRIMARY KEY,
+  chat_id     TEXT NOT NULL REFERENCES chats(id),
+  idx         INTEGER NOT NULL,
+  role        TEXT NOT NULL,                 -- user | assistant
+  text        TEXT NOT NULL,
+  model       TEXT,                          -- who wrote it, for answers
+  created_at  TEXT NOT NULL,
+  updated_at  TEXT NOT NULL,
+  deleted_at  TEXT,
+  UNIQUE (chat_id, idx)
+);
+
 CREATE TABLE IF NOT EXISTS events (
   id          TEXT PRIMARY KEY,
   item_id     TEXT REFERENCES items(id),

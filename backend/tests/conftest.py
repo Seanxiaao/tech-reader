@@ -90,7 +90,8 @@ class FakeNet:
 
 @pytest.fixture
 def settings(tmp_path):
-    return Settings(data_dir=tmp_path, user_agent="TestReader/1.0", request_gap_seconds=2.0)
+    return Settings(data_dir=tmp_path, user_agent="TestReader/1.0", request_gap_seconds=2.0,
+                    chatgpt_file=tmp_path / "chatgpt.json")
 
 
 @pytest.fixture

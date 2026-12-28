@@ -22,6 +22,8 @@ class Settings:
     finished_min_seconds: float = 30.0
     web_dir: Path = Path(__file__).resolve().parents[2] / "web" / "dist"   # built by `npm run build`
     allowed_hosts: tuple[str, ...] = ()  # names the API answers to, besides localhost
+    chatgpt_file: Path = Path(os.path.expanduser("~/.config/tech-reader/chatgpt.json"))  # written by `reader chatgpt sign-in`
+    chatgpt_model: str = ""              # empty: the first one OpenAI offers the account
     default_fetch_interval_min: int = 120  # F-1: every 2 hours unless the source says otherwise
 
     @property
@@ -42,5 +44,7 @@ class Settings:
             web_dir=Path(os.environ.get("READER_WEB_DIR", cls.web_dir)).resolve(),
             allowed_hosts=tuple(h.strip().lower() for h in os.environ.get("READER_ALLOWED_HOSTS", "").split(",")
                                 if h.strip()),
+            chatgpt_file=Path(os.environ.get("READER_CHATGPT_FILE", cls.chatgpt_file)),
+            chatgpt_model=os.environ.get("READER_CHATGPT_MODEL", ""),
             request_gap_seconds=float(os.environ.get("READER_REQUEST_GAP_SECONDS", "2.0")),
         )

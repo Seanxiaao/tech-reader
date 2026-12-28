@@ -189,8 +189,10 @@ def items_with_raw(conn: sqlite3.Connection, slugs: list[str] | None = None) -> 
 
 
 def has_highlights(conn: sqlite3.Connection, item_id: str) -> bool:
-    return conn.execute("SELECT 1 FROM highlights WHERE item_id = ? AND deleted_at IS NULL LIMIT 1",
-                        (item_id,)).fetchone() is not None
+    """Highlights or conversations: both point at paragraph ids."""
+    return conn.execute("""SELECT 1 FROM highlights WHERE item_id = :id AND deleted_at IS NULL
+                           UNION ALL SELECT 1 FROM chats WHERE item_id = :id AND deleted_at IS NULL LIMIT 1""",
+                        {"id": item_id}).fetchone() is not None
 
 
 # ---------- images ----------

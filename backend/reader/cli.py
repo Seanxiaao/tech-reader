@@ -10,6 +10,7 @@
   reader worker [--tick SECONDS]      loop forever, running sources when they are due
   reader import URL                   manual import of one article (or an arXiv ID)
   reader serve [--port N]             the API and web reader, on this computer only by default
+  reader chatgpt sign-in|sign-out|models   answers from your ChatGPT plan, for "ask about this passage"
   reader stats                        item counts by source and extraction status
 """
 from __future__ import annotations
@@ -71,6 +72,9 @@ def main(argv: list[str] | None = None) -> int:
     srv.add_argument("--host", default="127.0.0.1")
     srv.add_argument("--port", type=int, default=8000)
 
+    gpt = sub.add_parser("chatgpt")
+    gpt.add_argument("action", choices=["sign-in", "sign-out", "models"])
+
     sub.add_parser("stats")
     args = p.parse_args(argv)
 
@@ -86,6 +90,8 @@ def main(argv: list[str] | None = None) -> int:
         if skipped:
             print(f"left out, no feed: {', '.join(skipped)}", file=sys.stderr)
         return 0
+    if args.cmd == "chatgpt":
+        return _chatgpt(settings, args.action)
     if args.cmd == "serve":
         import uvicorn
 
@@ -127,6 +133,28 @@ def main(argv: list[str] | None = None) -> int:
                                  FROM items i JOIN sources s ON s.id = i.source_id
                                  GROUP BY 1, 2, 3 ORDER BY 1, 2"""):
             print(f"{r['slug']:28} {r['content_source']:13} {r['extraction_status']:30} n={r['n']:<4} avg_words={int(r['w'] or 0)}")
+    return 0
+
+
+def _chatgpt(settings: Settings, action: str) -> int:
+    import webbrowser
+
+    from reader.chatgpt import ChatGPT, LLMError
+    gpt = ChatGPT(settings.chatgpt_file, settings.chatgpt_model)
+    try:
+        if action == "sign-in":
+            print("Opening the browser. Finish signing in there; this waits for 5 minutes.")
+            gpt.sign_in(webbrowser.open)
+            print("Signed in. Set how much of your plan this may use: https://chatgpt.com/settings/usage")
+        elif action == "sign-out":
+            told = gpt.sign_out()
+            print("Signed out." if told else "Signed out here, but OpenAI could not be told. "
+                  "Disconnect Tech Reader in ChatGPT's settings.")
+        else:
+            print("\n".join(gpt.models()))
+    except LLMError as e:
+        print(e, file=sys.stderr)
+        return 1
     return 0
 
 

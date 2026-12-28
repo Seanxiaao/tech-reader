@@ -164,7 +164,7 @@ def act(conn: sqlite3.Connection, settings: Settings, item_id: str, action: str,
         # "inbox" is always logged: it also resets an item that is only computed as read.
         if before[0] != value or action == "inbox":
             conn.execute(f"UPDATE items SET {column} = ?, updated_at = ? WHERE id = ?", (value, db.now_iso(), item_id))
-            _log(conn, item_id, event, {"manual": True} if event == "finished" else {}, device)
+            log_event(conn, item_id, event, {"manual": True} if event == "finished" else {}, device)
     return get_summary(conn, settings, item_id)
 
 
@@ -173,23 +173,27 @@ def get_summary(conn: sqlite3.Connection, settings: Settings, item_id: str) -> d
     return _item(conn.execute(f"{cte} SELECT {_LIST_COLUMNS} FROM v WHERE id = :id", {**args, "id": item_id}).fetchone())
 
 
+def check_passage(conn: sqlite3.Connection, item_id: str, paragraph_id: str, start: int, end: int, text: str) -> None:
+    """Offsets are Unicode code points in the paragraph's text. The quoted text must match, so a
+    client that counts differently fails here instead of storing something in the wrong place."""
+    row = conn.execute("""SELECT p.text FROM paragraphs p JOIN items i ON i.id = p.item_id
+                          WHERE p.item_id = ? AND p.pid = ? AND i.deleted_at IS NULL""",
+                       (item_id, paragraph_id)).fetchone()
+    if row is None:
+        raise NotFound("no such paragraph")
+    if not 0 <= start < end <= len(row["text"]) or row["text"][start:end] != text:
+        raise Invalid("the text does not match the paragraph at these offsets")
+
+
 def add_highlight(conn: sqlite3.Connection, item_id: str, *, paragraph_id: str, start: int, end: int, text: str,
                   note: str | None = None, device: str | None = None) -> dict:
-    """Offsets are Unicode code points in the paragraph's text. The quoted text must match, so a
-    client that counts differently fails here instead of storing a highlight in the wrong place."""
     with db.tx(conn):
-        row = conn.execute("""SELECT p.text FROM paragraphs p JOIN items i ON i.id = p.item_id
-                              WHERE p.item_id = ? AND p.pid = ? AND i.deleted_at IS NULL""",
-                           (item_id, paragraph_id)).fetchone()
-        if row is None:
-            raise NotFound("no such paragraph")
-        if not 0 <= start < end <= len(row["text"]) or row["text"][start:end] != text:
-            raise Invalid("the text does not match the paragraph at these offsets")
+        check_passage(conn, item_id, paragraph_id, start, end, text)
         hid, ts = db.new_id(), db.now_iso()
         conn.execute("""INSERT INTO highlights (id, item_id, paragraph_id, start_offset, end_offset, text, note,
                         created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?)""",
                      (hid, item_id, paragraph_id, start, end, text, note or None, ts, ts))
-        _log(conn, item_id, "highlight", {"highlight_id": hid}, device)
+        log_event(conn, item_id, "highlight", {"highlight_id": hid}, device)
     return _highlight(_live_highlight(conn, hid))
 
 
@@ -233,7 +237,7 @@ def add_events(conn: sqlite3.Connection, events: list[dict]) -> int:
     return added
 
 
-def _log(conn: sqlite3.Connection, item_id: str, kind: str, value: dict, device: str | None) -> None:
+def log_event(conn: sqlite3.Connection, item_id: str, kind: str, value: dict, device: str | None) -> None:
     ts = datetime.now(timezone.utc).isoformat(timespec="milliseconds")
     conn.execute("INSERT INTO events (id, item_id, type, value_json, device, ts) VALUES (?,?,?,?,?,?)",
                  (db.new_id(), item_id, kind, json.dumps(value, sort_keys=True), device, ts))
