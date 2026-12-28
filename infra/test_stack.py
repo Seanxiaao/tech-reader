@@ -39,10 +39,11 @@ def test_containers_cannot_reach_the_servers_credentials(template):
     assert '"HttpTokens": "required"' in json.dumps(template.to_json())
 
 
-def test_server_may_only_use_ssm(template):
+def test_server_may_only_use_ssm_and_send_its_own_logs(template):
     template.resource_count_is("AWS::IAM::Policy", 0)
     roles = json.dumps(template.find_resources("AWS::IAM::Role"))
     assert roles.count(":iam::aws:policy/") == 2 and "AmazonSSMManagedInstanceCore" in roles
+    assert roles.count("policy/tech-reader-monitoring") == 1
 
 
 def test_data_outlives_the_stack_and_is_backed_up(template):
@@ -70,6 +71,28 @@ def test_budget_alert(account):
         "BudgetLimit": {"Amount": 15, "Unit": "USD"}})})
 
 
+def test_monitoring_is_free(template, account):
+    template.resource_count_is("AWS::CloudWatch::Alarm", 3)                          # of 10
+    alarms = [a["Properties"] for a in template.find_resources("AWS::CloudWatch::Alarm").values()]
+    assert all(a["Period"] >= 60 and a["AlarmActions"] for a in alarms)              # shorter ones cost more
+    assert len({a["MetricName"] for a in alarms if a["Namespace"] == "TechReader"}) == 2
+    assert '"Monitoring": true' not in json.dumps(template.to_json())                # detailed EC2 metrics
+    account.has_resource_properties("AWS::Logs::LogGroup", {"RetentionInDays": 30})
+    for kind in ("AWS::CloudWatch::Dashboard", "AWS::CloudTrail::Trail"):
+        template.resource_count_is(kind, 0)
+
+
+def test_a_silent_server_is_an_alarm(template):
+    template.has_resource_properties("AWS::CloudWatch::Alarm", {"MetricName": "Healthy", "TreatMissingData": "breaching"})
+
+
+def test_server_can_only_touch_its_own_logs(account):
+    [policy] = account.find_resources("AWS::IAM::ManagedPolicy").values()
+    logs, metrics = policy["Properties"]["PolicyDocument"]["Statement"]
+    assert "*" not in logs["Resource"] and metrics["Action"] == "cloudwatch:PutMetricData"
+    assert metrics["Condition"] == {"StringEquals": {"cloudwatch:namespace": "TechReader"}}
+
+
 def test_only_the_approved_environment_may_deploy(account):
     trust = {"StringEquals": {
         "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
@@ -89,7 +112,7 @@ def test_deploying_cannot_widen_its_own_permissions(account):
         if any(a.startswith("iam:") for a in actions):
             assert s["Resource"] != "*"
         if "iam:AttachRolePolicy" in actions:
-            assert len(s["Condition"]["ArnEquals"]["iam:PolicyARN"]) == 2
+            assert len(s["Condition"]["ArnEquals"]["iam:PolicyARN"]) == 3
 
 
 def test_public_logs_hide_identifiers():

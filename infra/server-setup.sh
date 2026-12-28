@@ -66,12 +66,12 @@ systemctl daemon-reload
 # ---------- packages ----------
 mkdir -p /etc/docker
 echo '{"log-driver": "json-file", "log-opts": {"max-size": "10m", "max-file": "3"}}' > /etc/docker/daemon.json
-packages=(docker.io docker-compose-v2 tailscale jq sqlite3 unattended-upgrades)
+packages=(docker.io docker-compose-v2 tailscale jq sqlite3 unattended-upgrades python3-boto3)
 if ! dpkg -s "${packages[@]}" >/dev/null 2>&1; then
   curl -fsSL https://pkgs.tailscale.com/stable/ubuntu/noble.noarmor.gpg -o /usr/share/keyrings/tailscale-archive-keyring.gpg
   curl -fsSL https://pkgs.tailscale.com/stable/ubuntu/noble.tailscale-keyring.list -o /etc/apt/sources.list.d/tailscale.list
   apt-get -qq -o DPkg::Lock::Timeout=300 update
-  apt-get -qq -o DPkg::Lock::Timeout=300 install -y "${packages[@]}" >/dev/null
+  apt-get -qq -o DPkg::Lock::Timeout=300 install -y --no-upgrade "${packages[@]}" >/dev/null
 fi
 
 # Security updates install themselves; reboot at 11:00 UTC (night in Seattle) when one needs it.
@@ -83,6 +83,29 @@ Unattended-Upgrade::Automatic-Reboot "true";
 Unattended-Upgrade::Automatic-Reboot-Time "11:00";
 APT
 systemctl start docker tailscaled
+
+# ---------- logs and monitoring ----------
+mkdir -p /etc/systemd/journald.conf.d
+printf '[Journal]\nStorage=persistent\nSystemMaxUse=300M\nMaxRetentionSec=21day\n' > /etc/systemd/journald.conf.d/reader.conf
+systemctl restart systemd-journald
+echo "@WATCH@" | base64 -d > /usr/local/bin/reader-watch
+chmod 755 /usr/local/bin/reader-watch
+cat > /etc/systemd/system/reader-watch.service <<'UNIT'
+[Unit]
+Description=Tell CloudWatch how the reader is doing
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/reader-watch
+TimeoutStartSec=120
+UNIT
+cat > /etc/systemd/system/reader-watch.timer <<'UNIT'
+[Timer]
+OnCalendar=*:0/5
+[Install]
+WantedBy=timers.target
+UNIT
+systemctl daemon-reload
+systemctl enable -q --now reader-watch.timer
 
 # ---------- run once by hand, over SSM ----------
 cat > /usr/local/bin/reader-join <<'JOIN'

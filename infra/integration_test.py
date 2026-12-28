@@ -122,6 +122,10 @@ def main(new: str, running: str | None) -> None:
            and len(call(f"/api/items/{alpha}")["highlights"]) == 1)
     states = [json.loads(line) for line in compose(new, "ps", "--format", "json", capture=True).splitlines()]
     expect("both programs keep running", {s["Service"]: s["State"] for s in states} == {"web": "running", "worker": "running"})
+    # What the server sends to CloudWatch every 5 minutes, without sending it.
+    seen = json.loads(subprocess.run(["sudo", "python3", str(Path(__file__).with_name("server_watch.py")), "--dry-run"],
+                                     check=True, text=True, stdout=subprocess.PIPE).stdout.splitlines()[-1])
+    expect(f"monitoring sees it running, and its logs: {seen}", seen["healthy"] and set(seen["lines"]) == {"web", "worker"})
 
 
 if __name__ == "__main__":

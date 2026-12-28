@@ -13,4 +13,4 @@ done
 if [ -z "$last" ] || ! git merge-base --is-ancestor "$last" HEAD; then echo true; exit; fi
 echo "Last released: ${last:0:7}" >&2
 if git diff --quiet "$last" HEAD -- infra/stack.py infra/app.py infra/stack.sh infra/cdk.json infra/requirements.txt \
-  infra/server-setup.sh infra/needs-review.sh .github/workflows; then echo false; else echo true; fi
+  infra/server-setup.sh infra/server_watch.py infra/needs-review.sh .github/workflows; then echo false; else echo true; fi
