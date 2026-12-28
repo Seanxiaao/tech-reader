@@ -19,7 +19,7 @@ volume=$(aws ec2 describe-instances --instance-ids "$server" --output text \
   --query "Reservations[0].Instances[0].BlockDeviceMappings[?DeviceName=='/dev/sdf'].Ebs.VolumeId | [0]")
 [[ $volume =~ ^vol-[0-9a-f]+$ ]] || { echo "The data disk is not attached." >&2; exit 1; }
 remote=$({
-  sed "s/@VOLUME_ID@/$volume/" server-setup.sh
+  sed "s/@VOLUME_ID@/$volume/; s|@WATCH@|$(base64 < server_watch.py | tr -d '\n')|" server-setup.sh
   sed "s/@VERSION@/$version/; s|@COMPOSE@|$(base64 < compose.yaml | tr -d '\n')|" server-deploy.sh
 } | gzip -9 | base64 | tr -d '\n')
 # From a file, not a pipe: docker would read the rest of the script as its input.

@@ -1,9 +1,13 @@
-"""Set up once, from Ye's Mac: who may deploy, and the budget alert. Everything else is deployed by
+"""Set up once, from Ye's Mac: who may deploy, the budget alert, and where logs and alarms go. Everything else is deployed by
 GitHub Actions, which cannot change this stack, so it cannot widen its own permissions."""
-from aws_cdk import Stack
+from aws_cdk import RemovalPolicy, Stack
 from aws_cdk import aws_budgets as budgets
 from aws_cdk import aws_iam as iam
+from aws_cdk import aws_logs as logs
+from aws_cdk import aws_sns as sns
 from constructs import Construct
+
+from stack import ALERTS_TOPIC, MONITORING_POLICY, NAME
 
 # The "production" environment of this repository, which only runs what Ye has approved. The numbers
 # are GitHub's public, permanent ids: a new account or repository with the same name does not match.
@@ -33,7 +37,7 @@ class AccountStack(Stack):
         allow(create, ["ec2:*", "dlm:*"], ["*"], here)
         allow(create, ["ec2:RunInstances"], [arn("ec2", "instance/*", region="*")],
               {"StringNotLike": {"ec2:InstanceType": "t4g.*"}}, iam.Effect.DENY)          # nothing expensive
-        # Roles of the app stack only, and only with the two AWS policies it uses.
+        # Roles of the app stack only, and only with the policies it uses.
         names = [arn("iam", f"role/{app_stack}-*"), arn("iam", f"instance-profile/{app_stack}-*")]
         allow(create, ["iam:CreateRole", "iam:DeleteRole", "iam:GetRole", "iam:TagRole", "iam:UntagRole",
                        "iam:UpdateAssumeRolePolicy", "iam:ListRolePolicies", "iam:ListAttachedRolePolicies",
@@ -42,7 +46,11 @@ class AccountStack(Stack):
                        "iam:AddRoleToInstanceProfile", "iam:RemoveRoleFromInstanceProfile"], names)
         allow(create, ["iam:AttachRolePolicy", "iam:DetachRolePolicy"], names[:1], {"ArnEquals": {"iam:PolicyARN": [
             arn("iam", "policy/AmazonSSMManagedInstanceCore", account="aws"),
-            arn("iam", "policy/service-role/AWSDataLifecycleManagerServiceRole", account="aws")]}})
+            arn("iam", "policy/service-role/AWSDataLifecycleManagerServiceRole", account="aws"),
+            arn("iam", f"policy/{MONITORING_POLICY}")]}})
+        allow(create, ["cloudwatch:PutMetricAlarm", "cloudwatch:DeleteAlarms", "cloudwatch:DescribeAlarms",
+                       "cloudwatch:ListTagsForResource", "cloudwatch:TagResource", "cloudwatch:UntagResource"],
+              [arn("cloudwatch", f"alarm:{NAME}-*", region=self.region)])
         allow(create, ["iam:PassRole"], names[:1],
               {"StringEquals": {"iam:PassedToService": ["ec2.amazonaws.com", "dlm.amazonaws.com"]}})
 
@@ -83,3 +91,18 @@ class AccountStack(Stack):
             budget_type="COST", time_unit="MONTHLY",
             budget_limit=budgets.CfnBudget.SpendProperty(amount=15, unit="USD")),
             notifications_with_subscribers=[warn("ACTUAL", 80), warn("FORECASTED", 100)])
+
+        # ---------- logs and alarms ----------
+        # server_watch.py deletes logs after 21 days; CloudWatch has no such choice. 30 is for when it does not run.
+        group = logs.LogGroup(self, "Logs", log_group_name=f"/{NAME}", retention=logs.RetentionDays.ONE_MONTH,
+                              removal_policy=RemovalPolicy.DESTROY)
+        # AWS sends a link to this address; alarms arrive once it has been opened.
+        sns.CfnTopic(self, "Alerts", topic_name=ALERTS_TOPIC, subscription=[
+            sns.CfnTopic.SubscriptionProperty(endpoint=budget_email, protocol="email")])
+        # For the server. Kept here, so that a release cannot give the server more.
+        iam.ManagedPolicy(self, "Monitoring", managed_policy_name=MONITORING_POLICY, statements=[
+            iam.PolicyStatement(actions=["logs:CreateLogStream", "logs:PutLogEvents", "logs:DescribeLogStreams",
+                                         "logs:DeleteLogStream"],
+                                resources=[group.log_group_arn, arn("logs", f"log-group:/{NAME}:log-stream:*", region=self.region)]),
+            iam.PolicyStatement(actions=["cloudwatch:PutMetricData"], resources=["*"],
+                                conditions={"StringEquals": {"cloudwatch:namespace": "TechReader"}})])

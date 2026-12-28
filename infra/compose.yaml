@@ -4,6 +4,7 @@ name: reader
 x-app: &app
   image: ghcr.io/seanxiaao/tech-reader:${READER_VERSION:?}
   restart: always
+  logging: { driver: journald } # outlives the container; server_watch.py copies it to CloudWatch
   init: true
   read_only: true
   tmpfs: [/tmp]

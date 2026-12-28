@@ -1,6 +1,7 @@
 """The server and what it needs. No account ids, addresses or names of people belong in this file:
 the repository is public. See docs/DESIGN-M1-DEPLOY.md."""
-from aws_cdk import CfnOutput, RemovalPolicy, Size, Stack, Tags
+from aws_cdk import CfnOutput, Duration, RemovalPolicy, Size, Stack, Tags
+from aws_cdk import aws_cloudwatch as cloudwatch
 from aws_cdk import aws_dlm as dlm
 from aws_cdk import aws_ec2 as ec2
 from aws_cdk import aws_iam as iam
@@ -10,6 +11,9 @@ from constructs import Construct
 # a new image replaces the server on the next deploy. Updates install themselves instead.
 UBUNTU_AMI = "ami-01b116f65cddaed67"
 NAME = "tech-reader"
+# Both made by account_stack.py.
+MONITORING_POLICY = "tech-reader-monitoring"
+ALERTS_TOPIC = "tech-reader-alerts"
 
 
 class ReaderStack(Stack):
@@ -25,7 +29,9 @@ class ReaderStack(Stack):
                                      description="No inbound traffic")
 
         role = iam.Role(self, "ServerRole", assumed_by=iam.ServicePrincipal("ec2.amazonaws.com"),
-                        managed_policies=[iam.ManagedPolicy.from_aws_managed_policy_name("AmazonSSMManagedInstanceCore")])
+                        managed_policies=[
+                            iam.ManagedPolicy.from_aws_managed_policy_name("AmazonSSMManagedInstanceCore"),
+                            iam.ManagedPolicy.from_managed_policy_name(self, "Monitoring", MONITORING_POLICY)])
 
         data = ec2.Volume(self, "Data", availability_zone=subnet.availability_zone, size=Size.gibibytes(10),
                           volume_type=ec2.EbsDeviceVolumeType.GP3, encrypted=True, removal_policy=RemovalPolicy.RETAIN)
@@ -62,5 +68,25 @@ class ReaderStack(Stack):
                        name="daily", copy_tags=True,
                        create_rule=policy.CreateRuleProperty(interval=24, interval_unit="HOURS", times=["10:00"]),
                        retain_rule=policy.RetainRuleProperty(count=14))]))
+
+        # ---------- alarms, by email ----------
+        # 10 alarms and 10 custom metrics are free. server_watch.py sends the two TechReader metrics.
+        topic = f"arn:{self.partition}:sns:{self.region}:{self.account}:{ALERTS_TOPIC}"
+
+        def alarm(name: str, what: str, metric: str, threshold: float, periods: int, *, below: bool = False,
+                  missing: str = "notBreaching", namespace: str = "TechReader", server_id: str = "") -> None:
+            cloudwatch.CfnAlarm(
+                self, name, alarm_name=f"{NAME}-{name.lower()}", alarm_description=what,
+                namespace=namespace, metric_name=metric, statistic="Minimum" if below else "Maximum",
+                dimensions=[{"name": "InstanceId", "value": server_id}] if server_id else None,
+                period=int(Duration.minutes(5).to_seconds()), evaluation_periods=periods, threshold=threshold,
+                comparison_operator="LessThanThreshold" if below else "GreaterThanOrEqualToThreshold",
+                treat_missing_data=missing, alarm_actions=[topic], ok_actions=[topic])
+
+        alarm("Down", "The reader has not answered for 15 minutes, or the server sends nothing.",
+              "Healthy", 1, 3, below=True, missing="breaching")
+        alarm("Disk", "A disk of the server is 85% full.", "DiskUsed", 85, 3)
+        alarm("Machine", "AWS finds a fault in the server itself.", "StatusCheckFailed", 1, 2,
+              namespace="AWS/EC2", server_id=server.instance_id)
 
         CfnOutput(self, "InstanceId", value=server.instance_id)
