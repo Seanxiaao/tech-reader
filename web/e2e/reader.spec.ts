@@ -295,3 +295,63 @@ test("on a phone the questions open from the bottom", async ({ page }) => {
   expect(box.width).toBe(390);
   expect(box.y).toBeGreaterThan(150); // the passage's surroundings stay visible
 });
+
+/** What is at the top of the article's visible part. */
+const atTop = (page: Page) => page.locator(".reader").evaluate((pane) => {
+  const top = pane.getBoundingClientRect().top + 60;
+  const block = [...pane.querySelectorAll<HTMLElement>(".content > [data-pid]")].findLast((b) => b.getBoundingClientRect().top <= top);
+  return block?.dataset.pid;
+});
+
+test("an article opens where it was left", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 500 });
+  await page.goto("/?source=alpha");
+  await page.getByText("Alpha post 0", { exact: true }).click();
+  await expect(reading(page)).toHaveText("Alpha post 0");
+  await page.locator(".reader").evaluate((pane) => pane.scrollTo(0, 1500));
+  await expect.poll(() => page.evaluate(() => Object.keys(JSON.parse(localStorage.getItem("spots") ?? "{}")).length)).toBe(1);
+  const left = await atTop(page);
+  expect(left).toBeTruthy();
+  await page.getByRole("button", { name: "← 返回" }).click();
+  await page.getByText("Alpha post 0", { exact: true }).click();
+  await expect.poll(() => atTop(page)).toBe(left);
+  await page.reload();
+  await expect.poll(() => atTop(page)).toBe(left);
+
+  await page.locator(".reader").evaluate((pane) => pane.scrollTo(0, 0)); // left at its start: nothing to remember
+  await expect.poll(() => page.evaluate(() => localStorage.getItem("spots"))).toBe("{}");
+});
+
+test("the installed app starts with the article that was open", async ({ page }) => {
+  await page.addInitScript(() => Object.defineProperty(navigator, "standalone", { value: true })); // as on iOS
+  await page.goto("/");
+  await expect(page.locator(".reader")).toHaveCount(0);
+  await page.goto("/?source=alpha");
+  await page.getByText("Alpha post 11", { exact: true }).click();
+  await expect(reading(page)).toHaveText("Alpha post 11");
+  await page.goto("/"); // iOS stopped the app; it starts again
+  await expect(reading(page)).toHaveText("Alpha post 11");
+  await page.goBack();
+  await expect(page.locator(".reader")).toHaveCount(0);
+  await expect(page).toHaveURL(/source=alpha/);
+  await page.goto("/");
+  await expect(page.locator(".list li").first()).toBeVisible();
+  await expect(page.locator(".reader")).toHaveCount(0); // it was left at the list
+});
+
+test("it can be installed", async ({ page, request }) => {
+  await page.goto("/");
+  const manifest = await (await request.get("/manifest.json")).json();
+  for (const { src, sizes } of [...manifest.icons, { src: "/icon-180.png", sizes: "180x180" }]) {
+    const size = await page.evaluate(async (src) => {
+      const img = new Image();
+      img.src = src;
+      await img.decode();
+      return `${img.naturalWidth}x${img.naturalHeight}`;
+    }, src);
+    expect(size).toBe(sizes);
+  }
+  const chrome = await page.context().newCDPSession(page);
+  const { installabilityErrors } = await chrome.send("Page.getInstallabilityErrors");
+  expect(installabilityErrors.map((e) => e.errorId).filter((id) => id !== "in-incognito")).toEqual([]);
+});

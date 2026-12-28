@@ -57,6 +57,10 @@ reader import https://example.com/post  # manual import (lands in "later")
 reader worker                           # keep running, fetching sources when due
 ```
 
+## Install it like an app
+
+Needs https (or localhost). iPhone: Safari, Share, Add to Home Screen. Mac: Chrome, ⋮, Cast, save and share, Install; or Safari, File, Add to Dock. It opens where you left it; each device remembers its own place. There is no offline mode.
+
 ## Ask about a passage
 
 Select text in an article and press `a`. The answer comes from an OpenAI model and counts against your own ChatGPT Plus or Pro plan ([Sign in with ChatGPT](https://developers.openai.com/siwc/token-sharing-open-source)); there is no API key.
