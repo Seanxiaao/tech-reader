@@ -1,4 +1,5 @@
 """Serve the built reader on a throwaway library made of fake articles, for the browser tests."""
+import re
 import sys
 import tempfile
 import time
@@ -30,7 +31,12 @@ class FakeModel:
     def model(self) -> str:
         return "fake"
 
-    def answer(self, instructions: str, messages: list[dict]):
+    def answer(self, instructions: str, messages: list[dict], *, model: str = "", effort: str = ""):
+        if model:  # a translation
+            for n, text in re.findall(r"^(\d+)\| (.*)$", messages[0]["content"], re.M):
+                time.sleep(0.03)
+                yield f"{n}| 译：{text}\n"
+            return
         question = messages[-1]["content"]
         if question == "fail":
             raise LLMError("limit", "used up")

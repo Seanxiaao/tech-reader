@@ -121,6 +121,17 @@ CREATE TABLE IF NOT EXISTS chat_messages (
   UNIQUE (chat_id, idx)
 );
 
+-- Chinese for a paragraph. Can be made again, like paragraphs; the pid holds a hash of the English.
+CREATE TABLE IF NOT EXISTS translations (
+  item_id     TEXT NOT NULL REFERENCES items(id),
+  pid         TEXT NOT NULL,
+  html        TEXT NOT NULL,                 -- empty: the model left it out twice
+  model       TEXT NOT NULL,
+  created_at  TEXT NOT NULL,
+  updated_at  TEXT NOT NULL,
+  PRIMARY KEY (item_id, pid)
+);
+
 CREATE TABLE IF NOT EXISTS events (
   id          TEXT PRIMARY KEY,
   item_id     TEXT REFERENCES items(id),

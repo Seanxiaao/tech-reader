@@ -12,7 +12,7 @@ from fastapi.responses import JSONResponse, PlainTextResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import AwareDatetime, BaseModel, Field
 
-from reader import ask, db, service
+from reader import ask, db, service, translate
 from reader.blobstore import LocalBlobStore
 from reader.chatgpt import ChatGPT, LLMError
 from reader.config import Settings
@@ -76,6 +76,21 @@ class EventsIn(BaseModel):
     device: str | None = Field(None, max_length=20)
 
 
+class Lines(StreamingResponse):
+    """JSON lines from a generator that is closed as soon as the reader goes away. Otherwise it would
+    stay suspended with its locks and its request to the model."""
+
+    def __init__(self, lines: Iterator[str]) -> None:
+        super().__init__(lines, media_type="application/x-ndjson", headers={"Cache-Control": "no-store"})
+        self.lines = lines
+
+    async def __call__(self, scope, receive, send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            self.lines.close()
+
+
 def create_app(settings: Settings, transport: Transport | None = None,
                sleep: Callable[[float], None] = time.sleep, model: ask.Model | None = None) -> FastAPI:
     """`transport`, `sleep` and `model` replace the network, the waiting and the LLM in tests."""
@@ -84,6 +99,7 @@ def create_app(settings: Settings, transport: Transport | None = None,
     blobs = LocalBlobStore(settings.blob_dir)
     importing = threading.Lock()                             # one import at a time keeps fetching polite
     fetching_images = threading.Lock()
+    translating = threading.Lock()
 
     def connection() -> Iterator[sqlite3.Connection]:
         conn = db.open_connection(settings.db_path)
@@ -110,7 +126,8 @@ def create_app(settings: Settings, transport: Transport | None = None,
 
     @api.get("/items/{item_id}")
     def get_item(conn: Conn, item_id: str) -> dict:
-        return {**service.get_item(conn, settings, item_id), "chats": ask.list_chats(conn, item_id)}
+        item = service.get_item(conn, settings, item_id)
+        return {**item, "chats": ask.list_chats(conn, item_id), **translate.stored(conn, item_id, item["content_html"])}
 
     @api.get("/sources")
     def sources(conn: Conn) -> list[dict]:
@@ -145,6 +162,25 @@ def create_app(settings: Settings, transport: Transport | None = None,
     def ask_first(conn: Conn, item_id: str, body: FirstQuestionIn, device: Device = None) -> StreamingResponse:
         return answer(conn, ask.open_chat(conn, item_id, [p.model_dump() for p in body.parts]), body.question, device)
 
+    @api.post("/items/{item_id}/translate")
+    def translate_item(conn: Conn, item_id: str) -> StreamingResponse:
+        """One JSON object per line: {"pid", "html"} for each block, then {"done"} or {"error"}."""
+        service.get_item(conn, settings, item_id)            # 404 before the stream starts
+
+        def lines() -> Iterator[str]:
+            own = db.open_connection(settings.db_path)
+            try:
+                with translating:                            # a second device waits, then finds it stored
+                    for pid, done in translate.run(own, llm, item_id, settings.translate_model):
+                        yield json.dumps({"pid": pid, "html": done}) + "\n"
+                yield json.dumps({"done": True, **translate.stored(own, item_id, service.get_item(own, settings, item_id)["content_html"])}) + "\n"
+            except LLMError as e:
+                yield json.dumps({"error": e.code, "detail": str(e)}) + "\n"
+            finally:
+                own.close()
+
+        return Lines(lines())
+
     @api.post("/chats/{chat_id}/ask")
     def ask_more(conn: Conn, chat_id: str, body: QuestionIn, device: Device = None) -> StreamingResponse:
         return answer(conn, ask.load_chat(conn, chat_id), body.question, device)
@@ -175,7 +211,7 @@ def create_app(settings: Settings, transport: Transport | None = None,
             finally:
                 own.close()
 
-        return StreamingResponse(lines(), media_type="application/x-ndjson", headers={"Cache-Control": "no-store"})
+        return Lines(lines())
 
     @api.post("/items/{item_id}/{action}")
     def act(conn: Conn, item_id: str, action: Literal[service.ACTIONS], device: Device = None) -> dict:

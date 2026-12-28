@@ -355,3 +355,55 @@ test("it can be installed", async ({ page, request }) => {
   const { installabilityErrors } = await chrome.send("Page.getInstallabilityErrors");
   expect(installabilityErrors.map((e) => e.errorId).filter((id) => id !== "in-incognito")).toEqual([]);
 });
+
+test("Chinese below the English, on and off", async ({ page }) => {
+  await page.goto("/?source=alpha");
+  await page.getByText("Alpha post 0", { exact: true }).click();
+  const content = page.locator(".reader .content");
+  const english = await content.locator("> [data-pid]").evaluateAll((all) => all.map((b) => b.textContent));
+  await page.getByRole("button", { name: "中英对照" }).click();
+  await expect(page.getByRole("button", { name: "翻译中…" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "只看英文" })).toBeVisible(); // finished
+  const pairs = await content.locator("> .zh").evaluateAll((all) => all.map((z) => {
+    const above = z.previousElementSibling as HTMLElement;
+    return { same: above.tagName === z.tagName || above.tagName === "FIGURE", pid: !!above.dataset.pid, text: z.textContent!.startsWith("译：") };
+  }));
+  expect(pairs.length).toBeGreaterThan(12);
+  expect(pairs.every((p) => p.same && p.pid && p.text)).toBe(true);
+  await expect(content.locator("> p.zh .katex")).toHaveCount(1); // the formula, drawn again
+  await expect(content.locator('> p.zh a[href="https://alpha.test/raft"][target="_blank"]')).toHaveText("Raft");
+  await expect(content.locator("> pre + .zh")).toHaveCount(0);
+  const x = (sel: string) => content.locator(sel).first().evaluate((e) => e.getBoundingClientRect().left);
+  expect(await x('> li.zh[data-level="2"]')).toBe(await x('> li[data-pid][data-level="2"]'));
+
+  // Highlights still belong to the English.
+  const marks = content.locator("> h2[data-pid] mark"); // other tests mark paragraphs of this article
+  await content.locator("> h2[data-pid]").first().dblclick({ position: { x: 20, y: 12 } });
+  await page.keyboard.press("h");
+  await expect(marks).toHaveCount(1);
+  await marks.click();
+  await page.getByRole("button", { name: "删除高亮" }).click();
+  await expect(marks).toHaveCount(0);
+
+  // Switching keeps the place, and the choice and the translation survive a reload.
+  await page.locator(".reader").evaluate((pane) => pane.scrollTo(0, 1200));
+  const top = () => page.locator(".reader").evaluate((pane) => {
+    const block = [...pane.querySelectorAll<HTMLElement>(".content > [data-pid]")].find((e) => e.getBoundingClientRect().bottom > pane.getBoundingClientRect().top + 60)!;
+    return { pid: block.dataset.pid, y: Math.round(block.getBoundingClientRect().top) };
+  });
+  const y = (pid?: string) => content.locator(`> [data-pid="${pid}"]`).evaluate((e) => Math.round(e.getBoundingClientRect().top));
+  let reading = await top();
+  await page.keyboard.press("t");
+  await expect(content.locator("> .zh")).toHaveCount(0);
+  expect(await y(reading.pid)).toBe(reading.y);
+  expect(await content.locator("> [data-pid]").evaluateAll((all) => all.map((b) => b.textContent))).toEqual(english);
+  reading = await top();
+  await page.keyboard.press("t");
+  await expect(content.locator("> .zh")).toHaveCount(pairs.length);
+  expect(await y(reading.pid)).toBe(reading.y);
+  let asked = 0;
+  page.on("request", (r) => { if (r.url().endsWith("/translate")) asked++; });
+  await page.reload();
+  await expect(content.locator("> .zh")).toHaveCount(pairs.length);
+  expect(asked).toBe(0);
+});

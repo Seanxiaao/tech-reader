@@ -2,6 +2,7 @@ import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type R
 import { fromRange, paint } from "./anchor";
 import { Ask } from "./Ask";
 import { api, type Action, type Article, type Chat, type Highlight, type Item, type NewHighlight } from "./api";
+import { showChinese, type Translations } from "./bilingual";
 import { dress } from "./content";
 import { log, useReading } from "./events";
 import { date } from "./format";
@@ -35,6 +36,8 @@ export function Reader({ id, mark, listed, onAct, onClose, onLeave, onError }: P
   const [canAsk, setCanAsk] = useState(false);
   /** The open conversation; without `chat` it has not started. `key` keeps the panel when it does. */
   const [asking, setAsking] = useState<{ key: number; parts: NewHighlight[]; chat?: Chat }>();
+  const [bilingual, setBilingual] = useState(() => localStorage.getItem("bilingual") === "1");
+  const [translating, setTranslating] = useState(false);
   const pane = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const ready = article?.id === id;
@@ -172,6 +175,38 @@ export function Reader({ id, mark, listed, onAct, onClose, onLeave, onError }: P
     }
   };
 
+  // ---------- Chinese ----------
+
+  const missing = ready ? article.untranslated : 0;
+  const translatable = ready && (Object.keys(article.translations).length > 0 || (canAsk && missing > 0));
+  const wanted = ready && bilingual && canAsk && missing > 0;
+  const report = useRef(onError);
+  report.current = onError;
+  useEffect(() => {
+    if (!wanted) return;
+    const abort = new AbortController(); // leaving the article stops the work; what is done is stored
+    const change = (f: (a: Article) => Article) => {
+      if (!abort.signal.aborted) setArticle((a) => (a?.id === id ? f(a) : a));
+    };
+    setTranslating(true);
+    api.translate(id, (pid, html) => change((a) => ({ ...a, translations: { ...a.translations, [pid]: html } })), abort.signal)
+      .then((untranslated) => change((a) => ({ ...a, untranslated })), (e: Error) => {
+        if (abort.signal.aborted) return;
+        report.current(`翻译没有完成：${e.message}`);
+        setBilingual(false); // switching it on again tries again
+      })
+      .finally(() => !abort.signal.aborted && setTranslating(false));
+    return () => {
+      abort.abort();
+      setTranslating(false);
+    };
+  }, [id, wanted]);
+  const switchBilingual = () => {
+    if (!translatable) return;
+    localStorage.setItem("bilingual", bilingual ? "0" : "1");
+    setBilingual(!bilingual);
+  };
+
   // ---------- questions ----------
 
   const chats = ready ? article.chats : [];
@@ -202,7 +237,7 @@ export function Reader({ id, mark, listed, onAct, onClose, onLeave, onError }: P
     }
   };
 
-  useKeys({ h: () => void save(false), n: () => void save(true), a: ask });
+  useKeys({ h: () => void save(false), n: () => void save(true), a: ask, t: switchBilingual });
 
   // ---------- page ----------
 
@@ -231,6 +266,11 @@ export function Reader({ id, mark, listed, onAct, onClose, onLeave, onError }: P
         {item?.state === "later" ? button("inbox", "移回收件箱", "l") : button("later", "稍后读", "l")}
         {item && item.state !== "read" && button("mark-read", "标为已读", "m")}
         {item?.starred ? button("unstar", "★ 已收藏", "s") : button("star", "☆ 收藏", "s")}
+        {translatable && (
+          <button onClick={switchBilingual} aria-pressed={bilingual} title="中英对照 (t)">
+            {translating ? "翻译中…" : bilingual ? "只看英文" : "中英对照"}
+          </button>
+        )}
         <span className="sizes">
           <button onClick={() => resize(-1)} disabled={size === SIZES[0]} aria-label="缩小文字">A−</button>
           <button onClick={() => resize(1)} disabled={size === SIZES.at(-1)} aria-label="放大文字">A+</button>
@@ -251,6 +291,7 @@ export function Reader({ id, mark, listed, onAct, onClose, onLeave, onError }: P
             </header>
             {article.content_html
               ? <Content html={article.content_html} title={article.title} highlights={article.highlights}
+                  chinese={bilingual ? article.translations : undefined}
                   root={content} onMark={edit} />
               : <div className="summary">
                   <p>{article.summary ?? "这篇文章没有摘要。"}</p>
@@ -326,8 +367,8 @@ function NoteEditor({ highlight, spot, onSave, onDelete, onClose }: {
 }
 
 /** The server cleans this HTML. Memoized: a re-render must not undo what `dress` and `paint` did. */
-const Content = memo(function Content({ html, title, highlights, root, onMark }: {
-  html: string; title: string; highlights: Highlight[]; root: RefObject<HTMLDivElement | null>; onMark: (id: string) => void;
+const Content = memo(function Content({ html, title, highlights, chinese, root, onMark }: {
+  html: string; title: string; highlights: Highlight[]; chinese: Translations | undefined; root: RefObject<HTMLDivElement | null>; onMark: (id: string) => void;
 }) {
   useLayoutEffect(() => {
     if (!root.current) return;
@@ -337,6 +378,10 @@ const Content = memo(function Content({ html, title, highlights, root, onMark }:
   useLayoutEffect(() => {
     if (root.current) paint(root.current, highlights);
   }, [html, title, highlights, root]);
+
+  useLayoutEffect(() => {
+    if (root.current) showChinese(root.current, chinese);
+  }, [html, title, chinese, root]);
 
   const open = (target: EventTarget) => {
     const el = target as HTMLElement;
