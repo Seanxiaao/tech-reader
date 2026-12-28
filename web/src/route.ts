@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import type { State } from "./api";
+import { keepPage } from "./place";
 
 export type View = State | "starred";
 export const VIEWS: { id: View; name: string }[] = [
@@ -43,6 +44,7 @@ export function useRoute() {
     addEventListener("popstate", back);
     return () => removeEventListener("popstate", back);
   }, []);
+  useEffect(keepPage, [route]);
   const go = useCallback((change: Partial<Route>, replace = false) => {
     const next = { ...parse(), mark: "", ...change };
     history[replace ? "replaceState" : "pushState"](null, "", href(next));

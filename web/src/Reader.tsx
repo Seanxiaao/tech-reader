@@ -6,6 +6,7 @@ import { dress } from "./content";
 import { log, useReading } from "./events";
 import { date } from "./format";
 import { useKeys } from "./keys";
+import { useSpot } from "./place";
 
 const SIZES = [16, 17, 18, 19, 20, 22, 24];
 
@@ -56,6 +57,7 @@ export function Reader({ id, mark, listed, onAct, onClose, onLeave, onError }: P
     pane.current?.scrollTo(0, 0);
     pane.current?.focus(); // so space and arrow keys scroll the article
   }, [ready, id]);
+  useSpot(id, ready, !!mark, pane); // after the scroll to the top above
   useEffect(() => {
     api.canAsk().then((a) => setCanAsk(a.ready), () => setCanAsk(false));
   }, []);
