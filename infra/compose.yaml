@@ -10,7 +10,8 @@ x-app: &app
   cap_drop: [ALL]
   security_opt: ["no-new-privileges:true"]
   volumes:
-    - type: bind
+    - &data
+      type: bind
       source: /data/reader
       target: /data
       bind: { create_host_path: false } # data disk not mounted: fail, don't start an empty library
@@ -21,6 +22,10 @@ services:
     command: ["reader", "serve", "--host", "0.0.0.0"]
     environment:
       READER_ALLOWED_HOSTS: ${READER_ALLOWED_HOSTS:-}
+      READER_CHATGPT_FILE: /private/chatgpt.json
+    volumes:
+      - *data
+      - /opt/reader/private:/private # the ChatGPT sign-in; not on the data disk, so not in its snapshots
     ports: ["127.0.0.1:8000:8000"] # only this machine; Tailscale forwards to it
     mem_limit: 400m
     healthcheck:
