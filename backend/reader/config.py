@@ -24,6 +24,7 @@ class Settings:
     allowed_hosts: tuple[str, ...] = ()  # names the API answers to, besides localhost
     chatgpt_file: Path = Path(os.path.expanduser("~/.config/tech-reader/chatgpt.json"))  # written by `reader chatgpt sign-in`
     chatgpt_model: str = ""              # empty: the first one OpenAI offers the account
+    translate_model: str = "gpt-6-luna"
     default_fetch_interval_min: int = 120  # F-1: every 2 hours unless the source says otherwise
 
     @property
@@ -46,5 +47,6 @@ class Settings:
                                 if h.strip()),
             chatgpt_file=Path(os.environ.get("READER_CHATGPT_FILE", cls.chatgpt_file)),
             chatgpt_model=os.environ.get("READER_CHATGPT_MODEL", ""),
+            translate_model=os.environ.get("READER_TRANSLATE_MODEL", cls.translate_model),
             request_gap_seconds=float(os.environ.get("READER_REQUEST_GAP_SECONDS", "2.0")),
         )

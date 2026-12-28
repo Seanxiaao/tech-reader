@@ -39,6 +39,9 @@ export interface Article extends Item {
   content_html: string | null;
   highlights: Highlight[];
   chats: Chat[];
+  /** Chinese by paragraph id, and how many paragraphs still need it. */
+  translations: Record<string, string>;
+  untranslated: number;
 }
 
 /** In a snippet, matches are between \x02 and \x03. */
@@ -88,25 +91,35 @@ const ASK_ERRORS: Record<string, string> = {
   unavailable: "暂时连不上 ChatGPT，稍后再试。",
 };
 
-/** Resolves with the stored conversation once the answer is complete. `onText` gets the answer so far. */
-async function ask(path: string, body: unknown, onText: (text: string) => void, signal: AbortSignal): Promise<Chat> {
+interface Line { delta?: string; chat?: Chat; error?: string; detail?: string; pid?: string; html?: string; done?: boolean; untranslated?: number }
+
+/** Read an answer that comes as one JSON object per line, until `onLine` returns something. */
+async function stream<T>(path: string, body: unknown, onLine: (line: Line) => T | undefined, signal: AbortSignal): Promise<T> {
   const res = await request(path, { ...json(body), signal });
   const reader = res.body!.getReader();
   const decoder = new TextDecoder();
   let rest = "";
-  let text = "";
   for (;;) {
     const { done, value } = await reader.read();
-    if (done) throw new Error("回答中断了，请再问一次。");
+    if (done) throw new Error("连接中断了，请再试一次。");
     const lines = (rest + decoder.decode(value, { stream: true })).split("\n");
     rest = lines.pop()!;
     for (const line of lines) {
-      const got = JSON.parse(line) as { delta?: string; chat?: Chat; error?: string; detail?: string };
-      if (got.chat) return got.chat;
+      const got = JSON.parse(line) as Line;
       if (got.error) throw new Error(got.error === "refused" ? `${ASK_ERRORS.refused}：${got.detail}` : ASK_ERRORS[got.error] ?? got.detail);
-      onText((text += got.delta ?? ""));
+      const result = onLine(got);
+      if (result !== undefined) return result;
     }
   }
+}
+
+/** Resolves with the stored conversation once the answer is complete. `onText` gets the answer so far. */
+function ask(path: string, body: unknown, onText: (text: string) => void, signal: AbortSignal): Promise<Chat> {
+  let text = "";
+  return stream(path, body, (line) => {
+    if (line.delta) onText((text += line.delta));
+    return line.chat;
+  }, signal);
 }
 
 export const api = {
@@ -123,6 +136,12 @@ export const api = {
     ask(`/items/${encodeURIComponent(item)}/ask`, { parts, question }, onText, signal),
   askMore: (chat: string, question: string, onText: (text: string) => void, signal: AbortSignal) =>
     ask(`/chats/${chat}/ask`, { question }, onText, signal),
+  /** Translate what is missing. Resolves with how many paragraphs could not be. */
+  translate: (item: string, onBlock: (pid: string, html: string) => void, signal: AbortSignal) =>
+    stream(`/items/${encodeURIComponent(item)}/translate`, {}, (line) => {
+      if (line.pid) onBlock(line.pid, line.html ?? "");
+      return line.done ? line.untranslated ?? 0 : undefined;
+    }, signal),
   deleteChat: (id: string) => post<void>(`/chats/${id}/delete`),
   editNote: (id: string, note: string) => post<Highlight>(`/highlights/${id}/edit-note`, { note: note.trim() || null }),
   deleteHighlight: (id: string) => post<void>(`/highlights/${id}/delete`),

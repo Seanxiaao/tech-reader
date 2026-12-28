@@ -14,6 +14,7 @@ import contextlib
 import fcntl
 import hashlib
 import json
+import logging
 import os
 import secrets
 import tempfile
@@ -26,6 +27,8 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 
 import jwt
 import requests
+
+log = logging.getLogger(__name__)
 
 ISSUER = "https://auth.openai.com"
 AUTHORIZE = f"{ISSUER}/api/accounts/authorize"
@@ -77,10 +80,12 @@ class ChatGPT:
             self._model = offered[0]
         return self._model
 
-    def answer(self, instructions: str, messages: list[dict]) -> Iterator[str]:
+    def answer(self, instructions: str, messages: list[dict], *, model: str = "", effort: str = "") -> Iterator[str]:
         """Pieces of the answer as they are written. Only an answer that ends without an exception
         is complete."""
-        body = {"model": self.model(), "instructions": instructions, "input": messages, "store": False, "stream": True}
+        body = {"model": model or self.model(), "instructions": instructions, "input": messages, "store": False, "stream": True}
+        if effort:
+            body["reasoning"] = {"effort": effort}
         with self._call("POST", f"{API}/responses", headers=self._auth(), json=body, stream=True, timeout=(15, 180)) as r:
             if r.status_code != 200:
                 raise _failure(r)
@@ -90,6 +95,8 @@ class ChatGPT:
                     if kind == "response.output_text.delta":
                         yield event["delta"]
                     elif kind == "response.completed":
+                        used = (event.get("response") or {}).get("usage") or {}
+                        log.info("%s: %s tokens in, %s out", body["model"], used.get("input_tokens"), used.get("output_tokens"))
                         return
                     elif kind in ("response.failed", "response.incomplete", "error"):
                         detail = event.get("response") or event

@@ -31,7 +31,7 @@ class FakeModel:
     def model(self):
         return "fake-1"
 
-    def answer(self, instructions, messages):
+    def answer(self, instructions, messages, *, model="", effort=""):
         self.sent.append(messages)
         yield "因为"
         if self.fail:

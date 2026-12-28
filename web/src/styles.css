@@ -91,6 +91,15 @@ main { position: relative; min-width: 0; }
 .content :is(td, th) { border: 1px solid var(--line); padding: 6px 10px; text-align: left; vertical-align: top; }
 .content [data-math="display"] { display: block; overflow-x: auto; overflow-y: hidden; }
 
+/* A translation belongs to the block above it. */
+.content > .zh { color: var(--soft); margin-top: -.7em; font-family: "Songti SC", "Noto Serif CJK SC", var(--prose); }
+.content > :is(h1, h2, h3, h4, h5, h6).zh { margin-top: -.3em; font-weight: 600; }
+.content > li.zh { margin-top: -.2em; }
+.content > blockquote.zh { margin-top: -1.1em; }
+.content > .zh[data-caption] { font: 14px/1.5 var(--ui); text-align: center; margin-top: -1.4em; }
+.content > .zh :is(em, i) { font-style: normal; } /* slanted Chinese is hard to read */
+.reader:has(.zh) { overflow-anchor: none; } /* showChinese keeps the place itself */
+
 /* List items are separate blocks, so numbers and nesting come from their attributes. */
 .content > li { list-style: none; position: relative; margin-bottom: .5em; --indent: 1.6em; }
 .content > li > p { margin: 0 0 .5em; }
