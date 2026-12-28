@@ -1,5 +1,6 @@
 """HTTP API over reader.service. Runs on this computer (or a private network) without a login,
 so it must not be usable by other websites open in the same browser: see `_guard`."""
+import json
 import sqlite3
 import threading
 import time
@@ -7,12 +8,13 @@ from typing import Annotated, Callable, Iterator, Literal
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, BackgroundTasks, Depends, FastAPI, Header, HTTPException, Query, Request, Response
-from fastapi.responses import JSONResponse, PlainTextResponse
+from fastapi.responses import JSONResponse, PlainTextResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import AwareDatetime, BaseModel, Field
 
-from reader import db, service
+from reader import ask, db, service
 from reader.blobstore import LocalBlobStore
+from reader.chatgpt import ChatGPT, LLMError
 from reader.config import Settings
 from reader.ingest.fetch import Fetcher, FetchError, Transport
 from reader.ingest.images import download_images
@@ -30,6 +32,21 @@ class HighlightIn(BaseModel):
     end: int = Field(gt=0)
     text: str = Field(min_length=1)
     note: str | None = Field(None, max_length=20_000)
+
+
+class PassageIn(BaseModel):
+    paragraph_id: str
+    start: int = Field(ge=0)
+    end: int = Field(gt=0)
+    text: str = Field(min_length=1)
+
+
+class QuestionIn(BaseModel):
+    question: str = Field(min_length=1, max_length=4000)
+
+
+class FirstQuestionIn(QuestionIn):
+    parts: list[PassageIn] = Field(min_length=1, max_length=50)
 
 
 class NoteIn(BaseModel):
@@ -60,8 +77,9 @@ class EventsIn(BaseModel):
 
 
 def create_app(settings: Settings, transport: Transport | None = None,
-               sleep: Callable[[float], None] = time.sleep) -> FastAPI:
-    """`transport` and `sleep` replace the network and the waiting in tests."""
+               sleep: Callable[[float], None] = time.sleep, model: ask.Model | None = None) -> FastAPI:
+    """`transport`, `sleep` and `model` replace the network, the waiting and the LLM in tests."""
+    llm = model or ChatGPT(settings.chatgpt_file, settings.chatgpt_model)
     db.connect(settings.db_path).close()                     # creates the schema if needed
     blobs = LocalBlobStore(settings.blob_dir)
     importing = threading.Lock()                             # one import at a time keeps fetching polite
@@ -92,7 +110,7 @@ def create_app(settings: Settings, transport: Transport | None = None,
 
     @api.get("/items/{item_id}")
     def get_item(conn: Conn, item_id: str) -> dict:
-        return service.get_item(conn, settings, item_id)
+        return {**service.get_item(conn, settings, item_id), "chats": ask.list_chats(conn, item_id)}
 
     @api.get("/sources")
     def sources(conn: Conn) -> list[dict]:
@@ -115,6 +133,49 @@ def create_app(settings: Settings, transport: Transport | None = None,
     @api.post("/items/{item_id}/highlights", status_code=201)
     def add_highlight(conn: Conn, item_id: str, body: HighlightIn, device: Device = None) -> dict:
         return service.add_highlight(conn, item_id, **body.model_dump(), device=device)
+
+    @api.get("/ask")
+    def can_ask() -> dict:
+        try:
+            return {"ready": llm.ready}
+        except LLMError:
+            return {"ready": False}
+
+    @api.post("/items/{item_id}/ask")
+    def ask_first(conn: Conn, item_id: str, body: FirstQuestionIn, device: Device = None) -> StreamingResponse:
+        return answer(conn, ask.open_chat(conn, item_id, [p.model_dump() for p in body.parts]), body.question, device)
+
+    @api.post("/chats/{chat_id}/ask")
+    def ask_more(conn: Conn, chat_id: str, body: QuestionIn, device: Device = None) -> StreamingResponse:
+        return answer(conn, ask.load_chat(conn, chat_id), body.question, device)
+
+    @api.post("/chats/{chat_id}/delete", status_code=204)
+    def delete_chat(conn: Conn, chat_id: str) -> None:
+        ask.delete_chat(conn, chat_id)
+
+    def answer(conn: sqlite3.Connection, chat: dict, question: str, device: str | None) -> StreamingResponse:
+        """One JSON object per line: {"delta"} many times, then {"chat"} once stored, or {"error"}."""
+        messages = ask.prompt(conn, chat, question)
+
+        def lines() -> Iterator[str]:
+            said: list[str] = []
+            try:
+                for piece in llm.answer(ask.INSTRUCTIONS, messages):
+                    said.append(piece)
+                    yield json.dumps({"delta": piece}) + "\n"
+                text, name = "".join(said).strip(), llm.model()
+                if not text:
+                    raise LLMError("refused", "the model gave no answer")
+            except LLMError as e:
+                yield json.dumps({"error": e.code, "detail": str(e)}) + "\n"
+                return
+            own = db.open_connection(settings.db_path)       # the request's connection may be closed by now
+            try:
+                yield json.dumps({"chat": ask.save(own, chat, question, text, name, device)}) + "\n"
+            finally:
+                own.close()
+
+        return StreamingResponse(lines(), media_type="application/x-ndjson", headers={"Cache-Control": "no-store"})
 
     @api.post("/items/{item_id}/{action}")
     def act(conn: Conn, item_id: str, action: Literal[service.ACTIONS], device: Device = None) -> dict:

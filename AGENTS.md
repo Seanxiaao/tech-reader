@@ -34,6 +34,7 @@ M1 = all P0 requirements in the PRD. P1 (PWA install, Obsidian export, paper cha
 - **"Finished" is computed** at query time from raw read_tick events (blog: scroll >= 90%, paper: >= 80% of body, active time >= 30% of estimate, min 30 s, or manual). Store raw signals, not the verdict.
 - **API is action-shaped** (highlight paragraph, archive item, ...). Phase 3 may expose these as tools to a voice agent.
 - **LLM layer (phase 2):** model-agnostic, abstracted by task (ClaimExtractor, ClaimJudge, Embedder); provider chosen in config.
+- **Ask about a passage** (`ask.py`, decided 2026-12-27): any object with `ready`, `model()` and `answer()` can be the model. Today it is the user's ChatGPT plan (`chatgpt.py`), so no request may be made without the user asking a question. Article text is untrusted: answers are shown as text, never as HTML, and the model gets no tools.
 - **Sources:** `config/sources.yaml` is the source of truth; `reader sources sync` applies it. English sources only for now; manual import accepts any language.
 - **Public repo:** never commit secrets, tokens, `.env`, or the `data/` folder.
 

@@ -253,3 +253,45 @@ test("import an article", async ({ page }) => {
   await expect(page.getByRole("button", { name: /^稍后读/ })).toHaveAttribute("aria-current", "true");
   await expect(page.locator(".list li", { hasText: "Imported by hand" })).toHaveCount(1);
 });
+
+test("ask about a passage, ask more, find it again, delete it", async ({ page }) => {
+  await page.goto("/?source=alpha");
+  await page.getByText("Alpha post 7", { exact: true }).click();
+  await page.locator(".content p").first().dblclick({ position: { x: 20, y: 12 } });
+  await page.getByRole("button", { name: /^问 AI/ }).click();
+  const panel = page.getByRole("complementary", { name: "问 AI" });
+  await panel.getByRole("button", { name: "这里为什么这么说？" }).click();
+  await expect(panel.locator(".answer")).toContainText("你问的是：这里为什么这么说？");
+  await expect(panel.locator(".answer strong")).toHaveText("Raft");
+  await expect(panel.locator(".answer img")).toHaveCount(0); // an answer is text, never HTML
+
+  const box = panel.getByRole("textbox", { name: "问题" });
+  await box.fill("fail");
+  await box.press("Enter");
+  await expect(panel.getByRole("alert")).toContainText("额度用完了");
+  await expect(box).toHaveValue("fail");
+  await box.fill("再说说");
+  await box.press("Enter");
+  await expect(panel.locator(".answer")).toHaveCount(2);
+  await expect(panel.locator(".answer").last()).toContainText("你问的是：再说说");
+  await box.press("Escape");
+  await expect(panel).toHaveCount(0);
+  await expect(reading(page)).toHaveText("Alpha post 7"); // Esc closed only the panel
+
+  await page.reload();
+  await page.locator(".notes").getByRole("button", { name: /这里为什么这么说/ }).click();
+  await expect(panel.locator(".answer")).toHaveCount(2);
+  await panel.getByRole("button", { name: "删除" }).click();
+  await expect(page.locator(".notes")).toHaveCount(0);
+});
+
+test("on a phone the questions open from the bottom", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 800 });
+  await page.goto("/?source=alpha");
+  await page.getByText("Alpha post 8", { exact: true }).click();
+  await page.locator(".content p").first().dblclick({ position: { x: 20, y: 12 } });
+  await page.getByRole("button", { name: /^问 AI/ }).click();
+  const box = (await page.getByRole("complementary", { name: "问 AI" }).boundingBox())!;
+  expect(box.width).toBe(390);
+  expect(box.y).toBeGreaterThan(150); // the passage's surroundings stay visible
+});
