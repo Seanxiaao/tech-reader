@@ -76,7 +76,7 @@ Each question sends the article's text, the passage and the conversation to Open
 
 ## Chinese below the English
 
-Press `t` in an article, or 中英对照 at the top. Each paragraph gets its Chinese translation below it, from the top down; code and tables stay as they are. This uses the same ChatGPT sign-in: the article's text is sent to OpenAI the first time you open it with the switch on, and the translation is stored, so it is made only once. The default model is `gpt-6.1-terra`; choose another with `READER_TRANSLATE_MODEL`.
+Press `t` in an article, or 中英对照 at the top. Each paragraph gets its Chinese translation below it, from the top down; code and tables stay as they are. This uses the same ChatGPT sign-in: the article's text is sent to OpenAI the first time you open it with the switch on, and the translation is stored, so it is made only once. The default model is `gpt-6-luna`; choose another with `READER_TRANSLATE_MODEL`.
 
 ## License
 

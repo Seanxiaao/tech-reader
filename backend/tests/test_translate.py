@@ -112,7 +112,7 @@ def test_an_article_is_translated_once(client, item, llm):
     after = client.get(f"/api/items/{item}").json()
     assert len(after["translations"]) == before["untranslated"] == len(got) - 1
     assert after["content_html"] == before["content_html"]
-    assert [m for m, _ in llm.requests] == ["gpt-6.1-terra"]
+    assert [m for m, _ in llm.requests] == ["gpt-6-luna"]
     go(client, item)
     assert len(llm.requests) == 1
     assert client.post("/api/items/none/translate", json={}).status_code == 404
