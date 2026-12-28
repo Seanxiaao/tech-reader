@@ -8,7 +8,7 @@ A personal tech reader for one user (Ye). It ingests a small, curated set of eng
 
 Full spec: `docs/PRD.md` (Chinese; exported from the master Google Doc https://docs.google.com/document/d/1IA8giC9toZzmyYtZazURENzZakZSEuKemUI3xYI3qlg/edit).
 Section 16 of the PRD is the decision record; follow it.
-Current status, open risks and next steps: `docs/HANDOFF.md`.
+Put off on purpose, with the next features in order: `docs/TODO.md`. History of the first live run: `docs/HANDOFF.md`.
 
 ## Milestones
 
@@ -16,7 +16,7 @@ Current status, open risks and next steps: `docs/HANDOFF.md`.
 |---|---|---|
 | M1 weekend 1 | Ingestion core (backend/reader/ingest) | done; live run 2026-12-24: 222 of 229 articles in full text |
 | M1 weekend 2 | FastAPI API + React (Vite, TypeScript) web reader: inbox, filters, reading view, j/k/e/s shortcuts, highlights anchored to paragraph ids, read_tick events, FTS search, manual import (URL, arXiv ID) | done |
-| M1 weekend 3 | Deploy: CDK (Python) for EC2 t4g.micro in us-west-2, IAM role, SSM Session Manager (no SSH), EBS snapshots, $15 budget alarm; Docker; Tailscale for access | next |
+| M1 weekend 3 | Deploy: CDK (Python) for EC2 t4g.micro in us-west-2, IAM role, SSM Session Manager (no SSH), EBS snapshots, $15 budget alarm; Docker; Tailscale for access | done; live since 2026-12-27 |
 
 M1 = all P0 requirements in the PRD. P1 (PWA install, Obsidian export, paper channels HF/OpenReview, source health UI) is M2. Don't pull P1/P2 into M1.
 
@@ -67,7 +67,7 @@ reader reextract                         # after changing extraction rules: redo
 
 ## Immediate next step
 
-The first live run is done (results in `docs/HANDOFF.md`). M1 weekend 2 is done too (design: `docs/DESIGN-M1-WEB.md`). M1 weekend 3 (deployment) has its code; it goes live once Ye has the AWS and Tailscale accounts. When a source later shows `summary_only`, `too_short`, `shorter_than_expected` or a failed discover, inspect the archived raw HTML, then fix it in `config/sources.yaml` (selector / link_pattern / filter) or in the extractor, and add a test that reproduces it.
+The first live run is done (results in `docs/HANDOFF.md`). M1 weekend 2 is done too (design: `docs/DESIGN-M1-WEB.md`). M1 weekend 3 (deployment) is live: the server has the only library that counts, and merges release themselves. Ye now uses it for real reading; don't add protection or features ahead of need, see `docs/TODO.md`. When a source later shows `summary_only`, `too_short`, `shorter_than_expected` or a failed discover, inspect the archived raw HTML, then fix it in `config/sources.yaml` (selector / link_pattern / filter) or in the extractor, and add a test that reproduces it.
 
 ## Parallel worktrees (Orca)
 
